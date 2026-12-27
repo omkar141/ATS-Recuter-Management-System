@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
+import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 
 const MODULES = new Set([
   "My Work",
@@ -15,16 +16,31 @@ const MODULES = new Set([
   "Reports",
   "Admin",
 ]);
+const SPECIALIZED_MODULES = new Set([
+  "Candidates", "Clients & Vendors", "Requirements", "Submissions", "Interviews & Offers", "Placements", "Bench", "Hotlists", "H1B",
+]);
 
 const selectRecord = `
-  SELECT id, module, name, detail, email, status, owner, updated_at AS updated
-  FROM ats_records
+  SELECT r.id, r.module, r.name, r.detail, r.email, r.status, r.owner, r.updated_at AS updated,
+    c.entity_type
+  FROM ats_records r
+  LEFT JOIN ats_companies c ON c.record_id = r.id
 `;
 
 function recordFromRow(row) {
   return {
     ...row,
     updated: row.updated instanceof Date ? row.updated.toISOString() : row.updated,
+  };
+}
+
+function activityFromRow(row) {
+  return {
+    id: row.id,
+    action: row.action,
+    actor: row.actor,
+    changes: typeof row.changes === "string" ? JSON.parse(row.changes) : row.changes,
+    createdAt: row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
   };
 }
 
@@ -41,31 +57,54 @@ export function createRecordsRouter(pool, requireSession) {
     if (typeof moduleName !== "string" || !MODULES.has(moduleName)) {
       return res.status(400).json({ message: "Choose a valid ATS module." });
     }
+    if (moduleName === "H1B" && req.session.user.role !== "admin") {
+      return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    }
 
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
     const values = [moduleName];
-    let query = `${selectRecord} WHERE module = ?`;
+    let query = `${selectRecord} WHERE r.module = ?`;
     if (search) {
-      query += " AND (name LIKE ? OR detail LIKE ? OR email LIKE ? OR status LIKE ?)";
+      query += " AND (r.name LIKE ? OR r.detail LIKE ? OR r.email LIKE ? OR r.status LIKE ?)";
       const like = `%${search.slice(0, 100)}%`;
       values.push(like, like, like, like);
     }
-    query += " ORDER BY updated_at DESC LIMIT 500";
+    query += " ORDER BY r.updated_at DESC LIMIT 500";
 
     const [rows] = await pool.execute(query, values);
     return res.json(rows.map(recordFromRow));
   });
 
   router.get("/:id", async (req, res) => {
-    const [rows] = await pool.execute(`${selectRecord} WHERE id = ? LIMIT 1`, [req.params.id]);
+    const [rows] = await pool.execute(`${selectRecord} WHERE r.id = ? LIMIT 1`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ message: "Record not found." });
+    if (rows[0].module === "H1B" && req.session.user.role !== "admin") {
+      return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    }
     return res.json(recordFromRow(rows[0]));
+  });
+
+  router.get("/:id/activity", async (req, res) => {
+    const [records] = await pool.execute("SELECT id, module FROM ats_records WHERE id = ? LIMIT 1", [req.params.id]);
+    if (records.length === 0) return res.status(404).json({ message: "Record not found." });
+    if (records[0].module === "H1B" && req.session.user.role !== "admin") {
+      return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    }
+
+    const [rows] = await pool.execute(
+      "SELECT id, action, actor_name AS actor, changes, created_at AS createdAt FROM ats_record_activity WHERE record_id = ? ORDER BY created_at DESC LIMIT 100",
+      [req.params.id],
+    );
+    return res.json(rows.map(activityFromRow));
   });
 
   router.post("/", async (req, res) => {
     const { module, name, detail = "", email = "", status = "New" } = req.body ?? {};
     if (!MODULES.has(module) || typeof name !== "string" || name.trim().length < 1 || name.trim().length > 200) {
       return res.status(400).json({ message: "A valid module and record name are required." });
+    }
+    if (SPECIALIZED_MODULES.has(module)) {
+      return res.status(409).json({ message: "Use the module-specific form to create this record." });
     }
     if (typeof detail !== "string" || detail.length > 5000 || typeof email !== "string" || email.length > 254) {
       return res.status(400).json({ message: "Record details or email are invalid." });
@@ -77,11 +116,30 @@ export function createRecordsRouter(pool, requireSession) {
 
     const id = randomUUID();
     const owner = req.session.user.name;
-    await pool.execute(
-      "INSERT INTO ats_records (id, module, name, detail, email, status, owner, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [id, module, name.trim(), detail.trim(), email || null, status.trim(), owner, req.session.user.id],
+    const normalizedRecord = {
+      name: name.trim(),
+      detail: detail.trim(),
+      email: email.trim() || null,
+      status: status.trim(),
+    };
+    const changes = Object.fromEntries(
+      Object.entries(normalizedRecord).map(([key, value]) => [key, { from: null, to: value }]),
     );
-    const [rows] = await pool.execute(`${selectRecord} WHERE id = ? LIMIT 1`, [id]);
+    await withTransaction(pool, async (connection) => {
+      await connection.execute(
+        "INSERT INTO ats_records (id, module, name, detail, email, status, owner, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [id, module, normalizedRecord.name, normalizedRecord.detail, normalizedRecord.email, normalizedRecord.status, owner, req.session.user.id],
+      );
+      await insertRecordActivity(connection, {
+        recordId: id,
+        module,
+        action: "created",
+        actorId: req.session.user.id,
+        actorName: owner,
+        changes,
+      });
+    });
+    const [rows] = await pool.execute(`${selectRecord} WHERE r.id = ? LIMIT 1`, [id]);
     return res.status(201).json(recordFromRow(rows[0]));
   });
 
@@ -100,19 +158,59 @@ export function createRecordsRouter(pool, requireSession) {
       }
     }
 
-    const [existing] = await pool.execute("SELECT id FROM ats_records WHERE id = ? LIMIT 1", [req.params.id]);
-    if (existing.length === 0) return res.status(404).json({ message: "Record not found." });
+    const changed = await withTransaction(pool, async (connection) => {
+      const [existing] = await connection.execute(
+        "SELECT id, module, name, detail, email, status FROM ats_records WHERE id = ? LIMIT 1 FOR UPDATE",
+        [req.params.id],
+      );
+      if (existing.length === 0) return null;
+      if (existing[0].module === "H1B" && req.session.user.role !== "admin") return { forbidden: true };
+      if (SPECIALIZED_MODULES.has(existing[0].module)) return { specialized: true };
 
-    const setClause = entries.map(([key]) => `\`${key}\` = ?`).join(", ");
-    const values = entries.map(([key, value]) => (
-      key === "name" ? value.trim() : key === "email" && !value ? null : value
-    ));
-    await pool.execute(`UPDATE ats_records SET ${setClause} WHERE id = ?`, [...values, req.params.id]);
-    const [rows] = await pool.execute(`${selectRecord} WHERE id = ? LIMIT 1`, [req.params.id]);
+      const values = Object.fromEntries(entries.map(([key, value]) => [
+        key,
+        key === "email" ? value.trim() || null : value.trim(),
+      ]));
+      const changes = {};
+      for (const [key, value] of Object.entries(values)) {
+        const previous = existing[0][key] ?? null;
+        if (previous !== value) changes[key] = { from: previous, to: value };
+      }
+
+      if (Object.keys(changes).length === 0) return true;
+
+      const setClause = Object.keys(changes).map((key) => `\`${key}\` = ?`).join(", ");
+      await connection.execute(
+        `UPDATE ats_records SET ${setClause} WHERE id = ?`,
+        [...Object.keys(changes).map((key) => values[key]), req.params.id],
+      );
+      await insertRecordActivity(connection, {
+        recordId: req.params.id,
+        module: existing[0].module,
+        action: "updated",
+        actorId: req.session.user.id,
+        actorName: req.session.user.name,
+        changes,
+      });
+      return true;
+    });
+    if (!changed) return res.status(404).json({ message: "Record not found." });
+    if (changed.forbidden) return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    if (changed.specialized) return res.status(409).json({ message: "Use the module-specific form to update this record." });
+
+    const [rows] = await pool.execute(`${selectRecord} WHERE r.id = ? LIMIT 1`, [req.params.id]);
     return res.json(recordFromRow(rows[0]));
   });
 
   router.delete("/:id", async (req, res) => {
+    const [existing] = await pool.execute("SELECT module FROM ats_records WHERE id = ? LIMIT 1", [req.params.id]);
+    if (existing.length === 0) return res.status(404).json({ message: "Record not found." });
+    if (existing[0].module === "H1B" && req.session.user.role !== "admin") {
+      return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    }
+    if (SPECIALIZED_MODULES.has(existing[0].module)) {
+      return res.status(409).json({ message: "This module does not support generic record deletion." });
+    }
     const [result] = await pool.execute("DELETE FROM ats_records WHERE id = ?", [req.params.id]);
     if (result.affectedRows === 0) return res.status(404).json({ message: "Record not found." });
     return res.status(204).end();

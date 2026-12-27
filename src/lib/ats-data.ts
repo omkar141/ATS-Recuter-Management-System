@@ -38,6 +38,417 @@ export type RecordRow = {
   status: string;
   owner: string;
   updated: string;
+  entity_type?: CompanyEntityType;
+};
+
+export type RecordActivity = {
+  id: string;
+  action: "created" | "updated";
+  actor: string;
+  changes: Record<string, { from: string | null; to: string | null }>;
+  createdAt: string;
+};
+
+export type CompanyEntityType = "client" | "vendor";
+
+export type RecordFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+};
+
+export type CompanyRepeatRow = {
+  id?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+  country?: string;
+  name?: string;
+  title?: string;
+  role?: string;
+  email?: string;
+  phone?: string;
+  extension?: string;
+  linkedin_url?: string;
+  primary_contact?: boolean;
+  type?: string;
+  signed_date?: string;
+  expiry?: string;
+  file?: RecordFile | null;
+};
+
+export type CompanyRecord = RecordRow & {
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  entity_type: CompanyEntityType;
+  dba: string | null;
+  type: string | null;
+  industry: string | null;
+  website: string | null;
+  tax_id: string | null;
+  tax_id_configured: boolean;
+  parent_id: string | null;
+  owner_id: string;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  country: string | null;
+  payment_terms: string | null;
+  billing_email: string | null;
+  vms_name: string | null;
+  vms_fee_pct: number | null;
+  allowed_types: string[] | null;
+  visa_restrictions: string[] | null;
+  bg_check: boolean | null;
+  drug_test: boolean | null;
+  interview_process: string | null;
+  submission_format: string | null;
+  submission_limit: number | null;
+  conversion_terms: string | null;
+  vendor_type: string | null;
+  w9_file: RecordFile | null;
+  coi_file: RecordFile | null;
+  coi_expiry: string | null;
+  tier: number | null;
+  skills: string[] | null;
+  hotlist_opt_in: boolean | null;
+  version: number;
+  is_draft: boolean;
+  repeats: {
+    locations: CompanyRepeatRow[];
+    contacts: CompanyRepeatRow[];
+    contracts: CompanyRepeatRow[];
+  };
+};
+
+export type MasterDataOption = {
+  id: string;
+  value: string;
+  label: string;
+  is_active?: boolean;
+};
+
+export type CandidateSkill = { name: string; years: number };
+
+export type CandidateRepeatRow = {
+  id?: string;
+  degree?: string;
+  major?: string;
+  university?: string;
+  country?: string;
+  year?: number | string;
+  employer?: string;
+  client?: string;
+  title?: string;
+  start_date?: string;
+  end_date?: string;
+  description?: string;
+  name?: string;
+  company?: string;
+  relation?: string;
+  email?: string;
+  phone?: string;
+  type?: string;
+  file?: RecordFile | null;
+  expiry?: string;
+};
+
+export type CandidateRecord = RecordRow & {
+  created_at: string;
+  created_by: string;
+  updated_by: string;
+  first_name: string;
+  middle_name: string | null;
+  last_name: string;
+  alt_email: string | null;
+  phone: string;
+  alt_phone: string | null;
+  linkedin_url: string | null;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  country: string;
+  relocation: string;
+  preferred_locations: string[] | null;
+  work_mode_pref: string | null;
+  work_auth: string;
+  visa_expiry: string | null;
+  visa_sponsor: string | null;
+  current_title: string;
+  current_employer: string | null;
+  total_exp: number;
+  us_exp: number | null;
+  relevant_exp: number | null;
+  primary_skills: CandidateSkill[];
+  secondary_skills: CandidateSkill[] | null;
+  summary: string | null;
+  certifications: string[] | null;
+  engagement_prefs: string[];
+  rate_w2: number | null;
+  rate_c2c: number | null;
+  salary_fte: number | null;
+  current_rate: number | null;
+  availability: string;
+  available_on: string | null;
+  notice_days: number | null;
+  vendor_id: string | null;
+  vendor_contact_id: string | null;
+  source: string;
+  referred_by: string | null;
+  consent_given: boolean | null;
+  do_not_contact: boolean;
+  consent_date: string | null;
+  owner_id: string;
+  tags: string[] | null;
+  notes: string | null;
+  resume_file: RecordFile | null;
+  version: number;
+  is_draft: boolean;
+  repeats: {
+    education: CandidateRepeatRow[];
+    work_history: CandidateRepeatRow[];
+    references: CandidateRepeatRow[];
+    documents: CandidateRepeatRow[];
+  };
+};
+
+export type RequirementRecruiter = {
+  id?: string;
+  user_id: string;
+  role: string;
+  credit_pct: number;
+  position?: number;
+};
+
+export type RequirementRecord = RecordRow & {
+  created_by: string;
+  created_at: string;
+  updated_by: string;
+  client_id: string | null;
+  client_name: string | null;
+  end_client_id: string | null;
+  end_client_name: string | null;
+  vendor_id: string | null;
+  vendor_name: string | null;
+  contact_id: string | null;
+  client_ref: string | null;
+  source: string | null;
+  received_on: string | null;
+  title: string | null;
+  domain: string | null;
+  jd_html: string | null;
+  jd_file: RecordFile | null;
+  must_skills: string[] | null;
+  nice_skills: string[] | null;
+  min_exp: number | null;
+  max_exp: number | null;
+  education: string | null;
+  certifications: string[] | null;
+  city: string | null;
+  state: string | null;
+  work_mode: string | null;
+  local_only: boolean;
+  engagement_types: string[] | null;
+  duration_months: number | null;
+  extension_possible: boolean | null;
+  start_date: string | null;
+  openings: number;
+  priority: string;
+  deadline_at: string | null;
+  max_submissions: number | null;
+  bill_rate_min: number | null;
+  bill_rate_max: number | null;
+  pay_rate_cap: number | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  ot_rate: number | null;
+  visa_allowed: string[] | null;
+  clearance: string | null;
+  interview_rounds: number | null;
+  interview_mode: string | null;
+  bg_check: boolean | null;
+  drug_test: boolean | null;
+  owner_id: string;
+  version: number;
+  is_draft: boolean;
+  recruiters: RequirementRecruiter[];
+};
+
+export type SubmissionRecord = RecordRow & {
+  candidate_id: string | null;
+  requirement_id: string | null;
+  work_auth: string | null;
+  location: string | null;
+  relocation: string | null;
+  total_exp: number | null;
+  availability: string | null;
+  interview_slots: unknown[] | null;
+  engagement_type: string | null;
+  bill_rate: number | null;
+  pay_rate: number | null;
+  burden: number | null;
+  vendor_fee: number | null;
+  margin: number | null;
+  resume_file: RecordFile | null;
+  skill_matrix: unknown[] | null;
+  cover_note: string | null;
+  attachments: RecordFile[] | null;
+  rtr_status: string;
+  rtr_at: string | null;
+  rtr_file: RecordFile | null;
+  consent_given: boolean | null;
+  tech_rating: number | null;
+  comm_rating: number | null;
+  screening_notes: string | null;
+  client_contact_id: string | null;
+  submit_mode: string | null;
+  submitted_at: string | null;
+  stage: string;
+  approved_by: string | null;
+  reason_code: string | null;
+  next_follow_up: string | null;
+  version: number;
+  is_draft: boolean;
+};
+
+export type H1BDocument = {
+  id?: string;
+  type: string;
+  file: RecordFile | null;
+  status: string;
+  expiry: string | null;
+  verified_by: string | null;
+  remarks: string | null;
+  position?: number;
+};
+
+export type H1BCost = {
+  id?: string;
+  type: string;
+  amount: number;
+  paid_by: string | null;
+  paid_date: string | null;
+  position?: number;
+};
+
+export type H1BRecord = RecordRow & {
+  candidate_id: string | null;
+  owner_id: string;
+  legal_name: string | null;
+  personal: { date_of_birth: string | null; passport_no: string | null; ssn: string | null };
+  stage: string;
+  next_action: string | null;
+  next_action_due: string | null;
+  version: number;
+  is_draft: boolean;
+  documents: H1BDocument[];
+  costs: H1BCost[];
+  [key: string]: unknown;
+};
+
+export type InterviewRecord = RecordRow & {
+  submission_id: string | null;
+  round_no: number | null;
+  type: string | null;
+  interview_date: string | null;
+  start_time: string | null;
+  time_zone: string | null;
+  duration_min: number | null;
+  mode: string | null;
+  meeting_url: string | null;
+  location: string | null;
+  dial_in: string | null;
+  panel: Array<{ id?: string; name: string; email?: string | null; title?: string | null }>;
+  coordinator_id: string | null;
+  prep_notes: string | null;
+  send_invite: boolean;
+  status: string;
+  tech_score: number | null;
+  comm_score: number | null;
+  fit_score: number | null;
+  comments: string | null;
+  result: string | null;
+  next_step: string | null;
+  version: number;
+  is_draft: boolean;
+};
+
+export type OfferRecord = RecordRow & {
+  submission_id: string | null;
+  offer_date: string | null;
+  engagement_type: string | null;
+  pay_rate: number | null;
+  salary: number | null;
+  rate_unit: string | null;
+  bill_rate: number | null;
+  start_date: string | null;
+  end_date: string | null;
+  duration_months: number | null;
+  work_location: string | null;
+  work_mode: string | null;
+  benefits: string | null;
+  per_diem: number | null;
+  joining_bonus: number | null;
+  conversion_fee: number | null;
+  placement_fee_pct: number | null;
+  guarantee_days: number | null;
+  offer_file: RecordFile | null;
+  signed_file: RecordFile | null;
+  valid_until: string | null;
+  status: string;
+  decline_reason: string | null;
+  notes: string | null;
+  onboarding: Array<{ id?: string; item: string; owner?: string | null; due_date?: string | null; status?: string; file?: RecordFile | null }>;
+  version: number;
+  is_draft: boolean;
+};
+
+export type PlacementRecord = RecordRow & {
+  offer_id: string;
+  submission_id: string;
+  candidate_id: string;
+  requirement_id: string | null;
+  client_id: string | null;
+  start_date: string;
+  end_date: string | null;
+  engagement_type: string;
+  pay_rate: number | null;
+  salary: number | null;
+  bill_rate: number;
+  work_location: string | null;
+  work_mode: string | null;
+  placement_fee_pct: number | null;
+  guarantee_days: number | null;
+  version: number;
+};
+
+export type BenchRecord = RecordRow & {
+  candidate_id: string | null;
+  candidate_name: string;
+  bench_start_date: string;
+  skills: string | null;
+  work_auth: string | null;
+  location: string | null;
+  availability: string | null;
+  marketer_id: string | null;
+  bench_status: string;
+  notes: string | null;
+  version: number;
+};
+
+export type HotlistRecord = RecordRow & {
+  title: string;
+  description: string | null;
+  criteria: string | null;
+  candidate_ids: string[];
+  scheduled_at: string | null;
+  consent_confirmed: boolean;
+  version: number;
 };
 
 export type SectionConfig = {

@@ -5,6 +5,16 @@ import { promises as fs } from "node:fs";
 import { pool } from "./config/db.js";
 import { createAuth } from "./auth.js";
 import { requireAuth } from "./middleware/require-auth.js";
+import { createCompaniesRouter } from "./routes/companies.js";
+import { createCandidatesRouter } from "./routes/candidates.js";
+import { createMasterDataRouter } from "./routes/master-data.js";
+import { createRequirementsRouter } from "./routes/requirements.js";
+import { createSubmissionsRouter } from "./routes/submissions.js";
+import { createH1BRouter } from "./routes/h1b.js";
+import { createInterviewsRouter } from "./routes/interviews.js";
+import { createOffersRouter } from "./routes/offers.js";
+import { createPlacementFromOffer, createPlacementsRouter } from "./routes/placements.js";
+import { createBenchRouter, createHotlistsRouter } from "./routes/bench-hotlists.js";
 import { createRecordsRouter } from "./routes/records.js";
 import { createUploadsRouter } from "./routes/uploads.js";
 
@@ -29,6 +39,17 @@ async function startServer() {
 
   const requireSession = requireAuth(auth);
   app.use("/api/ats/records", createRecordsRouter(pool, requireSession));
+  app.use("/api/ats/requirements", createRequirementsRouter(pool, requireSession));
+  app.use("/api/ats/submissions", createSubmissionsRouter(pool, requireSession));
+  app.use("/api/ats/h1b", createH1BRouter(pool, requireSession));
+  app.use("/api/ats/interviews", createInterviewsRouter(pool, requireSession));
+  app.use("/api/ats/offers", createOffersRouter(pool, requireSession, { onStartPlacement: createPlacementFromOffer }));
+  app.use("/api/ats/placements", createPlacementsRouter(pool, requireSession));
+  app.use("/api/ats/bench", createBenchRouter(pool, requireSession));
+  app.use("/api/ats/hotlists", createHotlistsRouter(pool, requireSession));
+  app.use("/api/ats/companies", createCompaniesRouter(pool, requireSession));
+  app.use("/api/ats/candidates", createCandidatesRouter(pool, requireSession));
+  app.use("/api/ats/master-data", createMasterDataRouter(pool, requireSession));
   app.use("/api/ats/uploads", createUploadsRouter(pool, requireSession, uploadDirectory));
 
   app.use((error, _req, res, next) => {
@@ -39,7 +60,7 @@ async function startServer() {
     if (error.name === "MulterError") {
       return res.status(400).json({ message: error.code === "LIMIT_FILE_SIZE" ? "Maximum upload size is 10 MB." : "The file upload is invalid." });
     }
-    if (error.message === "Only PDF, JPEG, and PNG files are accepted.") {
+    if (error.message === "Only PDF, DOC, DOCX, JPEG, and PNG files are accepted.") {
       return res.status(400).json({ message: error.message });
     }
     if (error.code === "ENOENT") {

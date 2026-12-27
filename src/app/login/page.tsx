@@ -9,14 +9,15 @@ export const instant = false;
 
 export default async function LoginPage() {
   await headers();
+  if (demoLoginEnabled()) {
+    return (
+      <AuthShell title="Development demo" description="Use the local test account to preview the workspace.">
+        <DemoSignInForm email={process.env.DEMO_LOGIN_EMAIL!.trim().toLowerCase()} />
+      </AuthShell>
+    );
+  }
+
   if (!authConfigurationReady()) {
-    if (demoLoginEnabled()) {
-      return (
-        <AuthShell title="Development demo" description="Use the local test account to preview the workspace.">
-          <DemoSignInForm email={process.env.DEMO_LOGIN_EMAIL!.trim().toLowerCase()} />
-        </AuthShell>
-      );
-    }
     return <AuthConfigurationNotice />;
   }
 

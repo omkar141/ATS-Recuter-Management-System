@@ -12,8 +12,17 @@ async function migrate() {
   for (const statement of statements) {
     await pool.query(statement);
   }
+  const masterData = JSON.parse(await fs.readFile(path.resolve(currentDirectory, "../db/master-data-seed.json"), "utf8"));
+  for (const [listKey, values] of Object.entries(masterData)) {
+    for (const [position, value] of values.entries()) {
+      await pool.execute(
+        "INSERT IGNORE INTO ats_master_data (id, list_key, value, label, position) VALUES (UUID(), ?, ?, ?, ?)",
+        [listKey, value, value, position],
+      );
+    }
+  }
   await pool.end();
-  console.log("ATS business tables are ready.");
+  console.log("ATS business tables and initial master data are ready.");
 }
 
 migrate().catch(async (error) => {

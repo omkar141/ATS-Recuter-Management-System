@@ -9,6 +9,7 @@
     "start": "next start",
     "start:backend": "node backend/app.js",
     "lint": "eslint",
+    "test": "node --test",
     "db:migrate": "node backend/scripts/migrate.js",
     "auth:migrate": "npx auth@latest migrate",
     "auth:create-admin": "npx auth@latest create-admin"
@@ -19,12 +20,15 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "lucide-react": "^1.96.0",
+    "mammoth": "^1.13.1",
     "multer": "^2.5.0",
     "mysql2": "^3.27.0",
     "next": "16.5.3",
     "nodemailer": "^11.4.1",
+    "pdfjs-dist": "^4.10.38",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "word-extractor": "^1.0.4"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

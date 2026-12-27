@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 export function DemoSignInForm({ email }: { email: string }) {
@@ -42,6 +43,7 @@ export function DemoSignInForm({ email }: { email: string }) {
       <label className="auth-field"><span>Demo password</span><input autoComplete="current-password" autoFocus required type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter the demo password" /></label>
       {errorMessage && <p className="auth-form-error" role="alert">{errorMessage}</p>}
       <button className="auth-submit" disabled={isSubmitting} type="submit">{isSubmitting ? "Signing in…" : "Open demo workspace"}</button>
+      <p className="auth-form-options"><span>Need the database-backed forms?</span><Link href="/login/account">Sign in with workspace account</Link></p>
     </form>
   );
 }

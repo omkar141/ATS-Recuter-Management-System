@@ -1,0 +1,82 @@
+import { randomUUID } from "node:crypto";
+import express from "express";
+
+function isAdministrator(req) {
+  return req.session?.user?.role === "admin";
+}
+
+export function createMasterDataRouter(pool, requireSession) {
+  const router = express.Router();
+  router.use(requireSession);
+
+  router.get("/", async (req, res) => {
+    const key = typeof req.query.key === "string" ? req.query.key.trim() : "";
+    const includeInactive = req.query.includeInactive === "true" && isAdministrator(req);
+    const values = [];
+    let query = "SELECT id, list_key AS `key`, value, label, position, is_active FROM ats_master_data WHERE 1 = 1";
+    if (!includeInactive) query += " AND is_active = TRUE";
+    if (key) {
+      query += " AND list_key = ?";
+      values.push(key);
+    }
+    query += " ORDER BY list_key, position, label";
+    const [rows] = await pool.execute(query, values);
+    if (key) return res.json(rows);
+
+    const lists = {};
+    for (const row of rows) {
+      lists[row.key] ??= [];
+      lists[row.key].push({ id: row.id, value: row.value, label: row.label, is_active: Boolean(row.is_active) });
+    }
+    return res.json(lists);
+  });
+
+  router.post("/", async (req, res) => {
+    if (!isAdministrator(req)) return res.status(403).json({ message: "Only administrators can manage master data." });
+    const { key, value, label = value } = req.body ?? {};
+    if (typeof key !== "string" || !/^[a-z][a-z0-9_]{1,79}$/.test(key)
+      || typeof value !== "string" || !value.trim() || value.trim().length > 255
+      || typeof label !== "string" || !label.trim() || label.trim().length > 255) {
+      return res.status(400).json({ message: "Enter a valid list key, value, and label." });
+    }
+    const [positionRows] = await pool.execute(
+      "SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM ats_master_data WHERE list_key = ?",
+      [key],
+    );
+    const id = randomUUID();
+    try {
+      await pool.execute(
+        "INSERT INTO ats_master_data (id, list_key, value, label, position) VALUES (?, ?, ?, ?, ?)",
+        [id, key, value.trim(), label.trim(), positionRows[0].next_position],
+      );
+    } catch (error) {
+      if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "That value already exists in this list." });
+      throw error;
+    }
+    return res.status(201).json({ id, key, value: value.trim(), label: label.trim() });
+  });
+
+  router.patch("/:id", async (req, res) => {
+    if (!isAdministrator(req)) return res.status(403).json({ message: "Only administrators can manage master data." });
+    const entries = Object.entries(req.body ?? {}).filter(([key]) => ["label", "position", "is_active"].includes(key));
+    if (entries.length === 0) return res.status(400).json({ message: "Provide a label, position, or active state." });
+    for (const [key, value] of entries) {
+      if (key === "label" && (typeof value !== "string" || !value.trim() || value.length > 255)) {
+        return res.status(400).json({ message: "Enter a valid label." });
+      }
+      if (key === "position" && (!Number.isInteger(value) || value < 0)) {
+        return res.status(400).json({ message: "Position must be a non-negative whole number." });
+      }
+      if (key === "is_active" && typeof value !== "boolean") {
+        return res.status(400).json({ message: "Active state must be true or false." });
+      }
+    }
+    const assignments = entries.map(([key]) => `\`${key}\` = ?`).join(", ");
+    const values = entries.map(([key, value]) => key === "label" ? value.trim() : value);
+    const [result] = await pool.execute(`UPDATE ats_master_data SET ${assignments} WHERE id = ?`, [...values, req.params.id]);
+    if (result.affectedRows === 0) return res.status(404).json({ message: "Master data value not found." });
+    return res.status(204).end();
+  });
+
+  return router;
+}

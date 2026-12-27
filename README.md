@@ -38,9 +38,9 @@ The Next.js app runs at [http://localhost:3000](http://localhost:3000); the Expr
 
 ### Database-free development preview
 
-When MySQL is not configured, a temporary preview account can be enabled by setting `DEMO_LOGIN_ENABLED=true`, `DEMO_LOGIN_EMAIL`, `DEMO_LOGIN_PASSWORD`, and a random `DEMO_SESSION_SECRET` (at least 32 characters) in the ignored local `.env` file. This mode is available only when `NODE_ENV=development`; it displays sample records and keeps newly created rows in memory. It does not create a Better Auth account, use the Express API, or persist records. Never enable this mode in production.
+When MySQL is not configured, a temporary preview account can be enabled by setting `DEMO_LOGIN_ENABLED=true`, `DEMO_LOGIN_EMAIL`, `DEMO_LOGIN_PASSWORD`, and a random `DEMO_SESSION_SECRET` (at least 32 characters) in the ignored local `.env` file. This mode is available only when `NODE_ENV=development`; it displays sample records and keeps newly created rows in memory. It does not create a Better Auth account, use the Express API, or persist records. The demo sign-in page links to `/login/account` for a configured, database-backed workspace account; this is the mode required to use specialized forms and APIs. Never enable demo mode in production.
 
-The API persists the current generic module record fields and supports authenticated list, read, create, update, and delete operations. Protected file upload/download/delete endpoints accept PDF, JPEG, and PNG files up to 10 MB; files are stored outside the public web root. The upload API is ready for use by a future document UI.
+The API persists generic records plus dedicated Client/Vendor, Candidate, Requirement, Submission, Interview, Offer, Placement, Bench, Hotlist, and H1B workflows. Specialized creates and updates persist the main record, child rows, and activity in one transaction, and use optimistic version checks. Protected uploads accept PDF, DOC, DOCX, JPEG, and PNG files up to 10 MB; files are stored outside the public web root.
 
 ## Express API
 
@@ -51,12 +51,57 @@ All business endpoints require a valid Better Auth session cookie. The browser c
 | `GET` | `/api/health` | Check API and database connectivity |
 | `GET` | `/api/ats/records?module=Candidates` | List records for one module; optional `search` query |
 | `GET` | `/api/ats/records/:id` | Read one record |
+| `GET` | `/api/ats/records/:id/activity` | Read the record's creation and update history |
 | `POST` | `/api/ats/records` | Create `{ "module", "name", "detail", "email", "status" }` |
 | `PATCH` | `/api/ats/records/:id` | Update `name`, `detail`, `email`, or `status` |
 | `DELETE` | `/api/ats/records/:id` | Delete a record |
-| `POST` | `/api/ats/uploads` | Upload one `file` multipart field (PDF/JPEG/PNG, up to 10 MB) |
+| `GET` | `/api/ats/companies` | List Client/Vendor values for account lookups |
+| `GET` | `/api/ats/companies/:id` | Read a Client/Vendor profile and repeat rows |
+| `POST` | `/api/ats/companies` | Create a Client/Vendor profile with repeat rows |
+| `PATCH` | `/api/ats/companies/:id` | Update a profile using its current `version` |
+| `GET` | `/api/ats/candidates/:id` | Read a Candidate profile and repeat rows |
+| `POST` | `/api/ats/candidates` | Create a Candidate profile with education, work history, references, and documents |
+| `PATCH` | `/api/ats/candidates/:id` | Update a Candidate using its current `version` |
+| `GET` | `/api/ats/requirements/lookups` | Load saved clients/vendors and workspace users |
+| `GET` | `/api/ats/requirements/:id` | Read a Requirement and recruiter assignments |
+| `POST` | `/api/ats/requirements` | Create a validated Requirement and recruiter assignments |
+| `PATCH` | `/api/ats/requirements/:id` | Update a Requirement using its current `version` |
+| `GET` | `/api/ats/submissions/lookups` | Load saved Candidates, active Requirements, and client contacts |
+| `GET` | `/api/ats/submissions/:id` | Read a Submission and candidate snapshot |
+| `POST` | `/api/ats/submissions` | Create a validated Submission or draft |
+| `PATCH` | `/api/ats/submissions/:id` | Update a Submission using its current `version` |
+| `GET` | `/api/ats/interviews/lookups` | Load eligible Submissions and workspace users |
+| `GET` | `/api/ats/interviews/:id` | Read interview scheduling and feedback |
+| `POST` | `/api/ats/interviews` | Create an Interview or draft |
+| `PATCH` | `/api/ats/interviews/:id` | Update an Interview using its current `version` |
+| `GET` | `/api/ats/offers/lookups` | Load eligible Submissions |
+| `GET` | `/api/ats/offers/:id` | Read Offer and onboarding checklist |
+| `POST` | `/api/ats/offers` | Create an Offer or draft |
+| `PATCH` | `/api/ats/offers/:id` | Update an Offer using its current `version` |
+| `POST` | `/api/ats/offers/:id/start-placement` | Create an idempotent Placement from an accepted Offer |
+| `GET` | `/api/ats/placements/:id` | Read Placement details |
+| `PATCH` | `/api/ats/placements/:id` | Update Placement status using its current `version` |
+| `GET` | `/api/ats/bench/lookups` | Load saved Candidates and marketing owners |
+| `GET` | `/api/ats/bench/:id` | Read a consultant Bench profile |
+| `POST` | `/api/ats/bench` | Create a Bench profile or draft |
+| `PATCH` | `/api/ats/bench/:id` | Update a Bench profile using its current `version` |
+| `GET` | `/api/ats/hotlists/lookups` | Load saved Candidates for a campaign audience |
+| `GET` | `/api/ats/hotlists/:id` | Read a Hotlist campaign |
+| `POST` | `/api/ats/hotlists` | Create a Hotlist or draft |
+| `PATCH` | `/api/ats/hotlists/:id` | Update a Hotlist using its current `version` |
+| `GET` | `/api/ats/h1b/lookups` | Load H1B case references (admin only) |
+| `GET` | `/api/ats/h1b/:id` | Read an H1B case with masked personal identifiers (admin only) |
+| `POST` | `/api/ats/h1b` | Create an encrypted H1B case or draft (admin only) |
+| `PATCH` | `/api/ats/h1b/:id` | Update an H1B case using its current `version` (admin only) |
+| `POST` | `/api/ats/h1b/:id/reveal` | Reveal selected identifiers with a required reason and audit record (admin only) |
+| `GET` | `/api/ats/master-data` | Read active admin-managed dropdown lists |
+| `POST` | `/api/ats/master-data` | Add a dropdown value (admin only) |
+| `PATCH` | `/api/ats/master-data/:id` | Change a label or deactivate/reactivate a value (admin only) |
+| `POST` | `/api/ats/uploads` | Upload one `file` multipart field (PDF/DOC/DOCX/JPEG/PNG, up to 10 MB) |
 | `GET` | `/api/ats/uploads/:id` | Download an uploaded file |
 | `DELETE` | `/api/ats/uploads/:id` | Delete an uploaded file |
+
+Generic create/update/delete is blocked for modules with dedicated domain APIs. Specialized records have dedicated forms/views and version conflict protection. Candidate resumes can be uploaded and parsed locally for contact-detail suggestions; suggested values only fill blank fields and must be reviewed before saving. Requirements include recruiter-credit validation; Submissions link saved candidates and active requirements; interview completion requires feedback; and only accepted Offers can start a Placement. Hotlist data is stored for internal campaign management: it does not send email. H1B personal identifiers are encrypted at rest with a key derived from `BETTER_AUTH_SECRET`, masked by default, and revealed only through an admin-only reason-required audited action. Changing `BETTER_AUTH_SECRET` without decrypting/re-encrypting existing case data makes those identifiers unrecoverable; arrange key backup and rotation before storing real data. Run `npm run db:migrate` after updating an existing database.
 
 Open [http://localhost:3000](http://localhost:3000). Before deploying, run:
 
@@ -74,7 +119,7 @@ backend/
   config/db.js        MySQL pool loaded from DATABASE_URL in .env
   db/schema.sql       ATS record and upload metadata tables
   middleware/         Authenticated API middleware
-  routes/             Records and protected upload endpoints
+  routes/             Domain, record, master-data, and protected upload endpoints
   scripts/migrate.js  ATS business table migration
 src/
   app/                Next.js routes, auth pages, and shared styles
@@ -98,6 +143,6 @@ Authentication uses Better Auth with MySQL-backed users and sessions. Passwords 
 
 `BETTER_AUTH_URL` must be the exact public application origin (use HTTPS in production). Set `DATABASE_SSL=true` when the MySQL provider requires TLS. Configure valid SMTP credentials and a sender address before inviting users or sending reset emails. Do not commit `.env` or paste real secrets into source control.
 
-## Current go-live boundary
+## Go-live checks and limitations
 
-Login, logout, admin provisioning, and password recovery use Better Auth and MySQL. Generic module records and upload metadata are persisted by Express. Domain-specific workflows (for example, candidate profiles, requirement/submission relationships, immigration case checklists, audit history, and reporting) still need dedicated schemas and APIs. Before production use with real candidate, client, or immigration data, add those domain models, role/record-level authorization, audit logging, retention controls, malware scanning for uploads, backups, and end-to-end testing.
+These workflows are implemented, but this repository change is not a substitute for deployment verification. Before production use, apply the schema to a production-like MySQL instance, run the full build/test suite, verify outbound SMTP and backup/restore procedures, and complete authorized end-to-end checks with representative data. Role/record-level authorization beyond the H1B admin boundary, retention controls, malware scanning for uploads, and a tested H1B key-rotation/recovery procedure still need to be established. The exact H1B stage labels should be confirmed against the organization's approved process before rollout.

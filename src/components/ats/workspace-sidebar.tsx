@@ -13,6 +13,7 @@ import { initials } from "@/lib/ats-format";
 const sidebarGroups = ["Workspace", "Talent & delivery", "Operations"];
 
 export type WorkspaceUser = {
+  id?: string;
   name: string;
   email: string;
   role: string;
@@ -39,7 +40,7 @@ export function WorkspaceSidebar({
         <div className="workspace-switch"><span className="workspace-avatar"><Building2 size={16} /></span><span><strong>StaffFlow Inc.</strong><small>Recruitment workspace</small></span><ChevronDown size={15} /></div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {sidebarGroups.map((group) => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>
-            {sections.filter((section) => section.group === group).map((section) => {
+            {sections.filter((section) => section.group === group && (section.id !== "H1B" || user.role === "admin")).map((section) => {
               const Icon = section.icon;
               return <button key={section.id} className={`nav-item ${activeSection === section.id ? "nav-active" : ""}`} onClick={() => onNavigate(section.id)} aria-current={activeSection === section.id ? "page" : undefined}>
                 <Icon size={17} strokeWidth={activeSection === section.id ? 2.2 : 1.8} /><span>{section.id}</span>{section.id === "My Work" && <span className="nav-counter">5</span>}

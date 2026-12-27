@@ -10,25 +10,27 @@ export const instant = false;
 
 export default async function Home() {
   const requestHeaders = await headers();
-  if (!authConfigurationReady()) {
-    if (demoLoginEnabled()) {
-      const demoUser = await getDemoUser();
-      if (demoUser) return <AtsWorkspace user={demoUser} demoMode />;
-      redirect("/login");
+  if (authConfigurationReady()) {
+    const session = await auth.api.getSession({ headers: requestHeaders });
+    if (session) {
+      return (
+        <AtsWorkspace
+          user={{
+            id: session.user.id,
+            name: session.user.name,
+            email: session.user.email,
+            role: session.user.role ?? "user",
+          }}
+        />
+      );
     }
-    return <AuthConfigurationNotice />;
   }
 
-  const session = await auth.api.getSession({ headers: requestHeaders });
-  if (!session) redirect("/login");
+  if (demoLoginEnabled()) {
+    const demoUser = await getDemoUser();
+    if (demoUser) return <AtsWorkspace user={demoUser} demoMode />;
+  }
 
-  return (
-    <AtsWorkspace
-      user={{
-        name: session.user.name,
-        email: session.user.email,
-        role: session.user.role ?? "user",
-      }}
-    />
-  );
+  if (!authConfigurationReady() && !demoLoginEnabled()) return <AuthConfigurationNotice />;
+  redirect("/login");
 }

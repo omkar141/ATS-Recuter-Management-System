@@ -1,0 +1,244 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { LoaderCircle, Upload, X } from "lucide-react";
+import { ApiError, getInterviewLookups, getOfferLookups, uploadDocument } from "@/lib/ats-api";
+import type { InterviewRecord, OfferRecord, RecordFile } from "@/lib/ats-data";
+
+type WorkflowData = Record<string, unknown>;
+type Props = {
+  initialInterview?: InterviewRecord;
+  initialOffer?: OfferRecord;
+  onCancel: () => void;
+  onSaveInterview: (input: { data: WorkflowData; draft: boolean; version?: number; }) => Promise<InterviewRecord>;
+  onSaveOffer: (input: { data: WorkflowData; onboarding: OfferRecord["onboarding"]; draft: boolean; version?: number; }) => Promise<OfferRecord>;
+  onSavedInterview: (record: InterviewRecord) => void;
+  onSavedOffer: (record: OfferRecord) => void;
+};
+
+const interviewDefaults: WorkflowData = {
+  submission_id: "", round_no: 1, type: "Screening", interview_date: "", start_time: "",
+  time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", duration_min: 60,
+  mode: "Video", meeting_url: "", location: "", dial_in: "", coordinator_id: "",
+  prep_notes: "", send_invite: false, status: "Scheduled", tech_score: null,
+  comm_score: null, fit_score: null, comments: "", result: "", next_step: "",
+};
+const offerDefaults: WorkflowData = {
+  submission_id: "", offer_date: new Date().toISOString().slice(0, 10), engagement_type: "W2",
+  pay_rate: "", salary: "", rate_unit: "hourly", bill_rate: "", start_date: "", end_date: "",
+  duration_months: "", work_location: "", work_mode: "Remote", benefits: "", per_diem: "",
+  joining_bonus: "", conversion_fee: "", placement_fee_pct: "", guarantee_days: "",
+  offer_file: null, signed_file: null, valid_until: "", status: "Sent", decline_reason: "", notes: "",
+};
+const interviewFields = [
+  ["submission_id", "Submission", "select", true],
+  ["round_no", "Round number", "number", true],
+  ["type", "Interview type", "select", true],
+  ["interview_date", "Date", "date", true],
+  ["start_time", "Start time", "time", true],
+  ["time_zone", "Time zone (IANA)", "text", true],
+  ["duration_min", "Duration (minutes)", "number", true],
+  ["mode", "Mode", "select", true],
+  ["meeting_url", "Meeting URL", "url"],
+  ["location", "Location", "text"],
+  ["dial_in", "Dial-in details", "text"],
+  ["coordinator_id", "Coordinator", "select"],
+  ["status", "Status", "select", true],
+  ["tech_score", "Technical score (0-5)", "number"],
+  ["comm_score", "Communication score (0-5)", "number"],
+  ["fit_score", "Fit score (0-5)", "number"],
+  ["result", "Result", "select"],
+] as const;
+const offerFields = [
+  ["submission_id", "Submission", "select", true],
+  ["offer_date", "Offer date", "date", true],
+  ["engagement_type", "Engagement type", "select", true],
+  ["pay_rate", "Pay rate", "number"],
+  ["salary", "Salary", "number"],
+  ["rate_unit", "Rate unit", "select", true],
+  ["bill_rate", "Bill rate", "number", true],
+  ["start_date", "Start date", "date"],
+  ["end_date", "End date", "date"],
+  ["duration_months", "Duration (months)", "number"],
+  ["work_location", "Work location", "text"],
+  ["work_mode", "Work mode", "select"],
+  ["per_diem", "Per diem", "number"],
+  ["joining_bonus", "Joining bonus", "number"],
+  ["conversion_fee", "Conversion fee", "number"],
+  ["placement_fee_pct", "Placement fee (%)", "number"],
+  ["guarantee_days", "Guarantee days", "number"],
+  ["valid_until", "Valid until", "date"],
+  ["status", "Status", "select", true],
+] as const;
+
+const options: Record<string, string[]> = {
+  type: ["Screening", "Mock", "Technical", "Managerial", "HR", "Client"],
+  mode: ["Phone", "Video", "Onsite"],
+  status: ["Scheduled", "Rescheduled", "Completed", "Cancelled", "No show", "Draft", "Sent", "Accepted", "Declined", "Withdrawn"],
+  result: ["Selected", "Rejected", "Hold"],
+  engagement_type: ["W2", "C2C", "C2H", "FTE"],
+  rate_unit: ["hourly", "yearly"],
+  work_mode: ["Remote", "Hybrid", "Onsite"],
+};
+
+function stringify(value: unknown) {
+  return typeof value === "string" || typeof value === "number" ? String(value) : "";
+}
+
+function toValues(record: InterviewRecord | OfferRecord | undefined, defaults: WorkflowData) {
+  if (!record) return { ...defaults };
+  const values = { ...defaults };
+  for (const key of Object.keys(defaults)) {
+    const value = record[key as keyof typeof record];
+    values[key] = value ?? defaults[key];
+  }
+  for (const key of ["interview_date", "offer_date", "start_date", "end_date", "valid_until"]) {
+    if (typeof values[key] === "string") values[key] = (values[key] as string).slice(0, 10);
+  }
+  if (typeof values.start_time === "string") values.start_time = values.start_time.slice(0, 5);
+  return values;
+}
+
+export function InterviewOfferFormDialog({
+  initialInterview, initialOffer, onCancel, onSaveInterview, onSaveOffer, onSavedInterview, onSavedOffer,
+}: Props) {
+  const [kind, setKind] = useState<"interview" | "offer">(initialInterview ? "interview" : "offer");
+  const existing = initialInterview ?? initialOffer;
+  const [data, setData] = useState<WorkflowData>(() => toValues(existing, initialInterview ? interviewDefaults : offerDefaults));
+  const [panelText, setPanelText] = useState(initialInterview?.panel.map((member) => member.name).join("\n") ?? "");
+  const [onboardingText, setOnboardingText] = useState(initialOffer?.onboarding.map((item) => item.item).join("\n") ?? "");
+  const [lookups, setLookups] = useState<{ submissions: Array<{ id: string; name: string }>; users: Array<{ id: string; name: string }> }>({ submissions: [], users: [] });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const load = kind === "interview" ? getInterviewLookups() : getOfferLookups().then((result) => ({ ...result, users: [] }));
+    load.then((result) => { if (active) setLookups(result); })
+      .catch((cause: unknown) => { if (active) setSaveError(cause instanceof Error ? cause.message : "Could not load workflow lookups."); });
+    return () => { active = false; };
+  }, [kind]);
+
+  function setValue(key: string, value: unknown) {
+    setData((current) => ({ ...current, [key]: value }));
+    setErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+
+  async function uploadFile(key: "offer_file" | "signed_file", file?: File) {
+    if (!file) return;
+    setUploading(true);
+    setSaveError("");
+    try { setValue(key, await uploadDocument(file)); }
+    catch (cause) { setSaveError(cause instanceof Error ? cause.message : "Could not upload the file."); }
+    finally { setUploading(false); }
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    const draft = submitter instanceof HTMLButtonElement && submitter.value === "draft";
+    setIsSaving(true);
+    setErrors({});
+    setSaveError("");
+    try {
+      if (kind === "interview") {
+        const panel = panelText.split("\n").map((name) => name.trim()).filter(Boolean).map((name) => ({ name }));
+        const saved = await onSaveInterview({ data: { ...data, panel }, draft, ...(initialInterview ? { version: initialInterview.version } : {}) });
+        onSavedInterview(saved);
+      } else {
+        const onboarding = onboardingText.split("\n").map((item) => item.trim()).filter(Boolean).map((item) => ({ item, status: "Pending" }));
+        const saved = await onSaveOffer({ data, onboarding, draft, ...(initialOffer ? { version: initialOffer.version } : {}) });
+        onSavedOffer(saved);
+      }
+    } catch (cause) {
+      if (cause instanceof ApiError) { setSaveError(cause.message); setErrors(cause.fieldErrors ?? {}); }
+      else setSaveError(cause instanceof Error ? cause.message : "Could not save this workflow record.");
+    } finally { setIsSaving(false); }
+  }
+
+  const fields = kind === "interview" ? interviewFields : offerFields;
+  const renderField = (field: (typeof fields)[number]) => {
+    const [key, label, type, required] = field;
+    const fieldOptions = key === "status"
+      ? kind === "interview"
+        ? ["Scheduled", "Rescheduled", "Completed", "Cancelled", "No show"]
+        : ["Draft", "Sent", "Accepted", "Declined", "Withdrawn"]
+      : options[key] ?? [];
+    const selectOptions = key === "submission_id"
+      ? lookups.submissions.map((item) => ({ value: item.id, label: item.name }))
+      : key === "coordinator_id"
+        ? lookups.users.map((item) => ({ value: item.id, label: item.name }))
+        : fieldOptions.map((value) => ({ value, label: value }));
+    return <label className="company-form-field" key={key}>
+      <span>{label}{required && <> <b>*</b></>}</span>
+      {type === "select" ? <select required={required} value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value || null)}>
+        <option value="">Select…</option>{selectOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select> : <input required={required} type={type} value={stringify(data[key])} onChange={(event) => {
+        const value = event.target.value;
+        setValue(key, type === "number" ? value ? Number(value) : null : value);
+      }} />}
+      {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
+    </label>;
+  };
+  const fileLabel = (key: "offer_file" | "signed_file", label: string) => {
+    const file = data[key] as RecordFile | null;
+    return <label className="company-form-field" key={key}><span>{label}</span>
+      {file?.name && <span>{file.name}</span>}
+      <span className="company-file-control"><Upload size={15} /><span>Upload file<input type="file" onChange={(event) => void uploadFile(key, event.target.files?.[0])} /></span></span>
+      {errors[key] && <small className="field-error">{errors[key]}</small>}
+    </label>;
+  };
+
+  return <div className="modal-backdrop company-form-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !isSaving) onCancel(); }}>
+    <section className="company-form-dialog" role="dialog" aria-modal="true" aria-labelledby="workflow-form-heading">
+      <header className="company-form-header">
+        <div><h2 id="workflow-form-heading">{existing ? `Edit ${kind}` : `Add ${kind}`}</h2><p>Manage interviews and offers linked to saved submissions.</p></div>
+        <button type="button" className="icon-button" onClick={onCancel} disabled={isSaving} aria-label="Close form"><X size={19} /></button>
+      </header>
+      <form className="company-form-body" onSubmit={submit}>
+        {!existing && <label className="company-form-field"><span>Workflow record type</span><select value={kind} onChange={(event) => {
+          const nextKind = event.target.value as "interview" | "offer";
+          setKind(nextKind);
+          setData(nextKind === "interview" ? { ...interviewDefaults } : { ...offerDefaults });
+          setErrors({});
+        }}><option value="interview">Interview</option><option value="offer">Offer</option></select></label>}
+        <div className="company-form-grid">{fields.map(renderField)}</div>
+        {kind === "interview" ? <>
+          <label className="company-form-field"><span>Panel members (one name per line)</span><textarea value={panelText} onChange={(event) => setPanelText(event.target.value)} /></label>
+          <label className="company-form-field"><span>Preparation notes</span><textarea value={stringify(data.prep_notes)} onChange={(event) => setValue("prep_notes", event.target.value)} /></label>
+          {errors.panel && <small className="field-error">{errors.panel}</small>}
+          {errors.interview_date && <small className="field-error">{errors.interview_date}</small>}
+          {errors.time_zone && <small className="field-error">{errors.time_zone}</small>}
+          {errors.meeting_url && <small className="field-error">{errors.meeting_url}</small>}
+          {errors.dial_in && <small className="field-error">{errors.dial_in}</small>}
+          {errors.location && <small className="field-error">{errors.location}</small>}
+          {["comments", "next_step"].map((key) => <label className="company-form-field" key={key}><span>{key === "comments" ? "Feedback comments" : "Next step"}</span><textarea value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value)} />{errors[key] && <small className="field-error">{errors[key]}</small>}</label>)}
+          <label className="company-form-field"><span>Calendar invite request recorded</span><select value={data.send_invite ? "true" : "false"} onChange={(event) => setValue("send_invite", event.target.value === "true")}><option value="false">No</option><option value="true">Yes</option></select></label>
+        </> : <>
+          {fileLabel("offer_file", "Offer document")}
+          {fileLabel("signed_file", "Signed document")}
+          <label className="company-form-field"><span>Onboarding checklist (one item per line)</span><textarea value={onboardingText} onChange={(event) => setOnboardingText(event.target.value)} /></label>
+          <label className="company-form-field"><span>Benefits</span><textarea value={stringify(data.benefits)} onChange={(event) => setValue("benefits", event.target.value)} /></label>
+          <label className="company-form-field"><span>Offer notes</span><textarea value={stringify(data.notes)} onChange={(event) => setValue("notes", event.target.value)} /></label>
+          {errors.start_date && <small className="field-error">{errors.start_date}</small>}
+          {errors.end_date && <small className="field-error">{errors.end_date}</small>}
+          {errors.pay_rate && <small className="field-error">{errors.pay_rate}</small>}
+          {errors.onboarding && <small className="field-error">{errors.onboarding}</small>}
+          {errors.decline_reason && <label className="company-form-field"><span>Decline reason</span><textarea value={stringify(data.decline_reason)} onChange={(event) => setValue("decline_reason", event.target.value)} /></label>}
+        </>}
+        {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
+        <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={isSaving}>Cancel</button><span />
+          <button type="submit" value="draft" formNoValidate className="secondary-button" disabled={isSaving || uploading}>{isSaving && <LoaderCircle className="spin" size={15} />}Save draft</button>
+          <button type="submit" value="save" className="primary-button" disabled={isSaving || uploading}>{isSaving && <LoaderCircle className="spin" size={15} />}Save {kind}</button>
+        </footer>
+      </form>
+    </section>
+  </div>;
+}
