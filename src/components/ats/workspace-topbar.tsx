@@ -21,6 +21,7 @@ import type { WorkspaceUser } from "@/components/ats/workspace-sidebar";
 
 export function WorkspaceTopbar({
   user,
+  activeSection,
   demoMode,
   search,
   darkMode,
@@ -31,6 +32,7 @@ export function WorkspaceTopbar({
   onNavigate,
 }: {
   user: WorkspaceUser;
+  activeSection: SectionId;
   demoMode: boolean;
   search: string;
   darkMode: boolean;
@@ -73,8 +75,8 @@ export function WorkspaceTopbar({
   return (
     <header className="topbar">
       <div className="topbar-mobile"><button className="icon-button mobile-menu-button" onClick={onOpenMobileNav} aria-label="Open navigation"><Menu size={21} /></button><span className="brand-mark small-mark"><span /><span /><span /></span></div>
-      <label className="global-search"><Search size={17} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search candidates, jobs, clients..." aria-label="Search records" /><kbd><Command size={11} /> K</kbd></label>
-      <div className="topbar-actions"><span className="environment-tag">Demo workspace</span><button className="primary-button top-create" onClick={onCreate}><Plus size={17} /><span>Create</span></button><span className="topbar-divider" />
+      {activeSection !== "Reports" && <label className="global-search"><Search size={17} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search candidates, jobs, clients..." aria-label="Search records" /><kbd><Command size={11} /> K</kbd></label>}
+      <div className="topbar-actions">{demoMode && <span className="environment-tag">Demo workspace</span>}{activeSection !== "Reports" && <button className="primary-button top-create" onClick={onCreate}><Plus size={17} /><span>Create</span></button>}{activeSection !== "Reports" && <span className="topbar-divider" />}
         <div className="popover-wrap"><button className={`icon-button topbar-icon ${isNotificationsOpen ? "selected" : ""}`} onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} aria-label="Notifications"><Bell size={19} /><i className="notification-dot" /></button>
           {isNotificationsOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button className="text-button">Mark all read</button></div><div className="notification-entry"><span className="notification-marker" /><span><strong>New requirement assigned</strong><small>Senior Java Developer · 12 min ago</small></span></div><div className="notification-entry"><span className="notification-marker amber-marker" /><span><strong>Interview feedback due</strong><small>Sara Thompson · 1 hour ago</small></span></div><button className="popover-footer" onClick={() => { setIsNotificationsOpen(false); onNavigate("My Work"); }}>View all notifications <ArrowRight size={14} /></button></div>}
         </div>

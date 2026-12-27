@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronRight,
 } from "lucide-react";
@@ -22,10 +22,12 @@ import { BenchHotlistFormDialog } from "@/components/ats/bench-hotlist-form-dial
 import { BenchHotlistRecordDrawer } from "@/components/ats/bench-hotlist-record-drawer";
 import { MasterDataManager } from "@/components/admin/master-data-manager";
 import { Dashboard } from "@/components/ats/dashboard";
+import { ReportsPage } from "@/components/ats/reports-page";
 import { ModulePage } from "@/components/ats/module-page";
 import { RecordDrawer } from "@/components/ats/record-drawer";
 import { WorkspaceSidebar, type WorkspaceUser } from "@/components/ats/workspace-sidebar";
 import { WorkspaceTopbar } from "@/components/ats/workspace-topbar";
+import { ANALYTICS_MODULES } from "@/lib/ats-analytics";
 import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
 import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getH1B, getHotlist, getInterview, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
 
@@ -66,7 +68,29 @@ export default function AtsWorkspace({
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
   const [recordsError, setRecordsError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(!demoMode);
+  const [analyticsError, setAnalyticsError] = useState("");
   const recordRequestId = useRef(0);
+
+  useEffect(() => {
+    if (demoMode) return;
+
+    let active = true;
+    Promise.all(ANALYTICS_MODULES.map(async (section) => [section, await getRecords(section)] as const))
+      .then((entries) => {
+        if (!active) return;
+        const loaded = Object.fromEntries(entries) as Partial<Record<SectionId, RecordRow[]>>;
+        setRecords((current) => ({ ...current, ...loaded }));
+      })
+      .catch((error: unknown) => {
+        if (active) setAnalyticsError(error instanceof Error ? error.message : "Could not load analytics data.");
+      })
+      .finally(() => {
+        if (active) setIsLoadingAnalytics(false);
+      });
+
+    return () => { active = false; };
+  }, [demoMode]);
 
   const activeConfig = sections.find((section) => section.id === activeSection) ?? sections[0];
   const ActiveIcon = activeConfig.icon;
@@ -94,7 +118,7 @@ export default function AtsWorkspace({
     setActiveSection(section);
     setIsMobileNavOpen(false);
     setSearch("");
-    if (section === "Dashboard") {
+    if (section === "Dashboard" || section === "Reports") {
       recordRequestId.current++;
       setIsLoadingRecords(false);
     } else {
@@ -170,8 +194,8 @@ export default function AtsWorkspace({
     return saved;
   }
 
-  async function openRecord(row: RecordRow) {
-    if (activeSection === "H1B" && !demoMode && user.role === "admin") {
+  async function openRecord(row: RecordRow, section: SectionId = activeSection) {
+    if (section === "H1B" && !demoMode && user.role === "admin") {
       try {
         setSelectedH1B(await getH1B(row.id));
       } catch (error) {
@@ -179,7 +203,7 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Submissions" && !demoMode) {
+    if (section === "Submissions" && !demoMode) {
       try {
         setSelectedSubmission(await getSubmission(row.id));
       } catch (error) {
@@ -187,7 +211,7 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Interviews & Offers" && !demoMode) {
+    if (section === "Interviews & Offers" && !demoMode) {
       try {
         if (row.name.startsWith("Interview")) setSelectedInterview(await getInterview(row.id));
         else setSelectedOffer(await getOffer(row.id));
@@ -196,7 +220,7 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Placements" && !demoMode) {
+    if (section === "Placements" && !demoMode) {
       try {
         setSelectedPlacement(await getPlacement(row.id));
       } catch (error) {
@@ -204,17 +228,17 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Bench" && !demoMode) {
+    if (section === "Bench" && !demoMode) {
       try { setSelectedBench(await getBench(row.id)); }
       catch (error) { setRecordsError(error instanceof Error ? error.message : "Could not load this bench profile."); }
       return;
     }
-    if (activeSection === "Hotlists" && !demoMode) {
+    if (section === "Hotlists" && !demoMode) {
       try { setSelectedHotlist(await getHotlist(row.id)); }
       catch (error) { setRecordsError(error instanceof Error ? error.message : "Could not load this hotlist."); }
       return;
     }
-    if (activeSection === "Requirements" && !demoMode) {
+    if (section === "Requirements" && !demoMode) {
       try {
         setSelectedRequirement(await getRequirement(row.id));
       } catch (error) {
@@ -222,7 +246,7 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Candidates" && !demoMode) {
+    if (section === "Candidates" && !demoMode) {
       try {
         setSelectedCandidate(await getCandidate(row.id));
       } catch (error) {
@@ -230,7 +254,7 @@ export default function AtsWorkspace({
       }
       return;
     }
-    if (activeSection === "Clients & Vendors" && !demoMode) {
+    if (section === "Clients & Vendors" && !demoMode) {
       try {
         setSelectedCompany(await getCompany(row.id));
       } catch (error) {
@@ -521,6 +545,7 @@ export default function AtsWorkspace({
     <main className="main-area">
       <WorkspaceTopbar
         user={user}
+        activeSection={activeSection}
         demoMode={demoMode}
         search={search}
         darkMode={darkMode}
@@ -533,8 +558,16 @@ export default function AtsWorkspace({
       <div className="page-scroll">
         <div className="page-context"><span className="context-icon"><ActiveIcon size={15} /></span><span>{activeSection === "Dashboard" ? "Overview" : activeSection}</span><ChevronRight size={13} /><span className="muted-context">Workspace</span></div>
         {activeSection === "Dashboard"
-          ? <Dashboard onNavigate={navigate} userName={user.name} />
-          : activeSection === "Admin" && user.role === "admin"
+          ? <Dashboard onNavigate={navigate} userName={user.name} data={records} isLoading={isLoadingAnalytics} error={analyticsError} />
+          : activeSection === "Reports"
+            ? <ReportsPage
+              data={records}
+              isLoading={isLoadingAnalytics}
+              error={analyticsError}
+              onNavigate={navigate}
+              onOpenRecord={(section, row) => { navigate(section); void openRecord(row, section); }}
+            />
+            : activeSection === "Admin" && user.role === "admin"
             ? <MasterDataManager />
             : <ModulePage section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} />}
         <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Workspace records are stored in MySQL"}</span><span>Need help? <button>Visit the help center</button></span></footer>

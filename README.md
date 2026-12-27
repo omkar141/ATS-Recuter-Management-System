@@ -103,6 +103,8 @@ All business endpoints require a valid Better Auth session cookie. The browser c
 
 Generic create/update/delete is blocked for modules with dedicated domain APIs. Specialized records have dedicated forms/views and version conflict protection. Candidate resumes can be uploaded and parsed locally for contact-detail suggestions; suggested values only fill blank fields and must be reviewed before saving. Requirements include recruiter-credit validation; Submissions link saved candidates and active requirements; interview completion requires feedback; and only accepted Offers can start a Placement. Hotlist data is stored for internal campaign management: it does not send email. H1B personal identifiers are encrypted at rest with a key derived from `BETTER_AUTH_SECRET`, masked by default, and revealed only through an admin-only reason-required audited action. Changing `BETTER_AUTH_SECRET` without decrypting/re-encrypting existing case data makes those identifiers unrecoverable; arrange key backup and rotation before storing real data. Run `npm run db:migrate` after updating an existing database.
 
+Dashboard and Reports summarize live records across ATS modules. Reports includes a filterable performance grid, owner/module/status/date filters, team delivery breakdowns, and CSV export; date periods are based on each record's last-updated timestamp.
+
 Open [http://localhost:3000](http://localhost:3000). Before deploying, run:
 
 ```bash
