@@ -11,7 +11,7 @@ npm install
 cp .env.example .env
 ```
 
-Edit `.env` with the MySQL credentials for a database you created locally. `DATABASE_URL` is a connection string in this format: `mysql://USER:PASSWORD@127.0.0.1:3306/staffflow_ats`. URL-encode special characters in the username or password. No database password is stored in this repository. Set `BETTER_AUTH_SECRET` to a unique random value of at least 32 characters (for example, generate one with `openssl rand -base64 32`), keep `BETTER_AUTH_URL=http://localhost:3000` for local development, and configure SMTP for password setup/reset emails.
+Edit `.env` with the MySQL credentials for a database you created locally. `DATABASE_URL` is a connection string in this format: `mysql://USER:PASSWORD@127.0.0.1:3306/staffflow_ats`. URL-encode special characters in the username or password. No database password is stored in this repository. Set `BETTER_AUTH_SECRET` to a unique random value of at least 32 characters (for example, generate one with `openssl rand -base64 32`) and keep `BETTER_AUTH_URL=http://localhost:3000` for local development. SMTP can be configured in the signed-in workspace under **Settings → SMTP Settings**; the optional environment variables remain available as a fallback.
 
 If the database does not exist yet, create it using your MySQL administrator account:
 
@@ -137,13 +137,14 @@ src/
     ats-api.ts        Typed browser calls to the Express records API
     ats-data.ts       Module definitions and table configuration
     email.ts          SMTP email delivery
+    smtp-settings.ts  Encrypted workspace SMTP configuration
 ```
 
 ## Authentication setup
 
 Authentication uses Better Auth with MySQL-backed users and sessions. Passwords are hashed by Better Auth; cookies are HTTP-only and secure in production. Reset/setup links are single-use and expire according to Better Auth’s password-reset token policy. Password reset revokes active sessions. Admin-only account creation is enforced on the server as well as in the UI.
 
-`BETTER_AUTH_URL` must be the exact public application origin (use HTTPS in production). Set `DATABASE_SSL=true` when the MySQL provider requires TLS. Configure valid SMTP credentials and a sender address before inviting users or sending reset emails. Do not commit `.env` or paste real secrets into source control.
+`BETTER_AUTH_URL` must be the exact public application origin (use HTTPS in production). Set `DATABASE_SSL=true` when the MySQL provider requires TLS. Configure valid SMTP credentials and a sender address in **Settings → SMTP Settings** before inviting users or sending reset emails. The SMTP password is encrypted in MySQL using `BETTER_AUTH_SECRET`; it is not returned to the browser. Do not commit `.env` or paste real secrets into source control.
 
 ## Go-live checks and limitations
 

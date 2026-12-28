@@ -44,7 +44,7 @@ export function WorkspaceSidebar({
             {sections.filter((section) => section.group === group && (section.id !== "H1B" || user.role === "admin") && (section.id !== "Admin" || user.role === "admin") && canView(user, section.id)).map((section) => {
               const Icon = section.icon;
               return <button key={section.id} className={`nav-item ${activeSection === section.id ? "nav-active" : ""}`} onClick={() => onNavigate(section.id)} aria-current={activeSection === section.id ? "page" : undefined}>
-                <Icon size={17} strokeWidth={activeSection === section.id ? 2.2 : 1.8} /><span>{section.id}</span>
+                <Icon size={17} strokeWidth={activeSection === section.id ? 2.2 : 1.8} /><span>{section.id === "Admin" ? "Settings" : section.id}</span>
               </button>;
             })}
           </div>)}

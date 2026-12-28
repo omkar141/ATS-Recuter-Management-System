@@ -35,6 +35,19 @@ test("rejects duplicate dropdown options and invalid regex patterns in form conf
   assert.match(validateFormConfigPayload("Candidates", { fields: withBadRegex }).error, /regular expression/i);
 });
 
+test("allows built-in field types and removals to be customized in the form builder", () => {
+  const defaults = getDefaultFormConfig("Candidates");
+  const fields = defaults.fields
+    .filter((field) => field.key !== "middle_name")
+    .map((field) => field.key === "source" ? { ...field, type: "select", optionsSource: null, options: ["Referral", "Website"] } : field);
+  const validated = validateFormConfigPayload("Candidates", { fields, removedFields: ["middle_name"] });
+  assert.equal(validated.error, undefined);
+  const normalized = normalizeFormConfig("Candidates", { ...validated, version: 2 });
+  assert.ok(!normalized.fields.some((field) => field.key === "middle_name"));
+  assert.equal(normalized.fields.find((field) => field.key === "source").type, "select");
+  assert.deepEqual(normalized.fields.find((field) => field.key === "source").options, ["Referral", "Website"]);
+});
+
 test("enforces mandatory, min/max length, special-character, and custom regex rules", () => {
   const config = {
     module: "Candidates",

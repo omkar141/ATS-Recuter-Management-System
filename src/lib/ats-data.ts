@@ -70,6 +70,7 @@ export type FormConfig = {
   module: string;
   version: number;
   fields: FormFieldConfig[];
+  removedFields?: string[];
 };
 
 export type CustomFieldValues = Record<string, unknown>;
@@ -668,8 +669,8 @@ export const sections: SectionConfig[] = [
     id: "Admin",
     group: "Operations",
     icon: Settings2,
-    description: "Manage workspace settings, people, roles, and audit history.",
-    action: "Invite user",
+    description: "Configure forms, roles, users, and workspace services.",
+    action: "",
     columns: ["Setting", "Description", "Status", "Last updated"],
     rows: [
       { id: "ADM-001", name: "Users & access", detail: "Invites, teams, roles, and permission grants", status: "12 active users", owner: "Super Admin", updated: "Today" },

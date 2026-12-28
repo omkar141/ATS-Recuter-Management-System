@@ -58,7 +58,7 @@ export function AuthConfigurationNotice({ databaseUnavailable = false }: { datab
               <li>Set <code>DATABASE_URL</code> to your MySQL host, database, username, and password.</li>
               <li>Set <code>BETTER_AUTH_SECRET</code> to a unique random value of at least 32 characters (generate one with <code>openssl rand -base64 32</code>).</li>
               <li>Keep <code>BETTER_AUTH_URL=http://localhost:3000</code> for local development.</li>
-              <li>Set SMTP values if users need password setup or reset emails.</li>
+              <li>Configure SMTP in Workspace Settings before sending password setup or reset emails.</li>
             </ol>
             <p>Create the tables and first admin from the project root:</p>
             <p><code>npm run auth:migrate</code><br /><code>npm run db:migrate</code><br /><code>npm run auth:create-admin -- --email admin@example.com --name &quot;Workspace Admin&quot; --role admin</code></p>

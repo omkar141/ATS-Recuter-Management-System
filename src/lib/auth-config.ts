@@ -14,11 +14,4 @@ export function authConfigurationReady() {
   }
 }
 
-export function emailConfigurationReady() {
-  return Boolean(
-    process.env.SMTP_HOST &&
-    process.env.SMTP_USER &&
-    process.env.SMTP_PASSWORD &&
-    process.env.EMAIL_FROM,
-  );
-}
+export { emailConfigurationReady } from "@/lib/smtp-settings";

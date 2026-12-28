@@ -607,7 +607,7 @@ export default function AtsWorkspace({
         onOpenMobileNav={() => setIsMobileNavOpen(true)}
       />
       <div className="page-scroll">
-        <div className="page-context"><span className="context-icon"><ActiveIcon size={15} /></span><span>{activeSection === "Dashboard" ? "Overview" : activeSection}</span><ChevronRight size={13} /><span className="muted-context">Workspace</span></div>
+        <div className="page-context"><span className="context-icon"><ActiveIcon size={15} /></span><span>{activeSection === "Dashboard" ? "Overview" : activeSection === "Admin" ? "Settings" : activeSection}</span><ChevronRight size={13} /><span className="muted-context">Workspace</span></div>
         {activeSection === "Dashboard"
           ? <Dashboard onNavigate={navigate} userName={user.name} data={records} isLoading={isLoadingAnalytics} error={analyticsError} />
           : activeSection === "Reports"

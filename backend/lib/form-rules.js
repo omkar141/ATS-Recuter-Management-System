@@ -22,12 +22,16 @@ export function normalizeFormConfig(moduleName, storedConfig) {
   if (!storedConfig || !Array.isArray(storedConfig.fields)) return defaults;
 
   const defaultByKey = new Map(defaults.fields.map((item) => [item.key, item]));
+  const removedFields = new Set(Array.isArray(storedConfig.removedFields)
+    ? storedConfig.removedFields.filter((key) => typeof key === "string" && defaultByKey.has(key))
+    : []);
   const merged = [];
   const seen = new Set();
 
   for (const raw of storedConfig.fields) {
     if (!isObject(raw) || typeof raw.key !== "string" || !raw.key.trim()) continue;
     const key = raw.key.trim();
+    if (removedFields.has(key)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -36,6 +40,7 @@ export function normalizeFormConfig(moduleName, storedConfig) {
       merged.push({
         ...base,
         label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0, 100) : base.label,
+        type: ALLOWED_TYPES.has(raw.type) ? raw.type : base.type,
         section: typeof raw.section === "string" && raw.section.trim() ? raw.section.trim().slice(0, 80) : base.section,
         order: Number.isInteger(raw.order) ? raw.order : merged.length,
         visible: typeof raw.visible === "boolean" ? raw.visible : base.visible,
@@ -79,7 +84,7 @@ export function normalizeFormConfig(moduleName, storedConfig) {
 
   // Ensure any newly introduced built-in fields are appended automatically
   for (const base of defaults.fields) {
-    if (!seen.has(base.key)) {
+    if (!seen.has(base.key) && !removedFields.has(base.key)) {
       merged.push({ ...base, order: merged.length });
     }
   }
@@ -88,6 +93,7 @@ export function normalizeFormConfig(moduleName, storedConfig) {
   return {
     module: moduleName,
     version: Number(storedConfig.version ?? 1),
+    removedFields: [...removedFields],
     fields: merged.map((item, index) => ({ ...item, order: index })),
   };
 }
@@ -99,6 +105,10 @@ export function validateFormConfigPayload(moduleName, body) {
 
   const defaults = DEFAULT_FORM_CONFIGS[moduleName];
   const defaultKeys = new Set(defaults.map((item) => item.key));
+  const removedFields = Array.isArray(body.removedFields)
+    ? [...new Set(body.removedFields.filter((key) => typeof key === "string" && defaultKeys.has(key)))]
+    : [];
+  const removedSet = new Set(removedFields);
   const seenKeys = new Set();
   const normalized = [];
 
@@ -115,9 +125,7 @@ export function validateFormConfigPayload(moduleName, body) {
     const label = typeof raw.label === "string" ? raw.label.trim() : "";
     if (!label || label.length > 100) return { error: `Field "${key}" needs a label (1–100 characters).` };
 
-    const type = builtIn
-      ? defaults.find((item) => item.key === key).type
-      : (typeof raw.type === "string" ? raw.type : "text");
+    const type = typeof raw.type === "string" ? raw.type : builtIn ? defaults.find((item) => item.key === key).type : "text";
     if (!ALLOWED_TYPES.has(type)) return { error: `Field "${label}" has an unsupported type.` };
 
     const section = typeof raw.section === "string" && raw.section.trim()
@@ -195,7 +203,8 @@ export function validateFormConfigPayload(moduleName, body) {
     });
   }
 
-  return { fields: normalized };
+  if (normalized.some((field) => removedSet.has(field.key))) return { error: "A removed field cannot also be included in the form." };
+  return { fields: normalized, removedFields };
 }
 
 export async function loadFormConfig(pool, moduleName) {

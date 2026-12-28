@@ -24,7 +24,7 @@ export async function inviteUserAction(
   if (!session || session.user.role !== "admin") {
     return { status: "error", message: "Only administrators can invite users." };
   }
-  if (!emailConfigurationReady()) {
+  if (!(await emailConfigurationReady())) {
     return { status: "error", message: "Configure the outgoing email service before inviting users." };
   }
 

@@ -44,7 +44,7 @@ export function createFormConfigsRouter(pool, requireSession) {
       return res.status(400).json({ message: validated.error });
     }
 
-    const payload = JSON.stringify({ fields: validated.fields });
+    const payload = JSON.stringify({ fields: validated.fields, removedFields: validated.removedFields });
     await pool.execute(
       `INSERT INTO ats_form_configs (module, config, version, updated_by)
        VALUES (?, ?, 1, ?)

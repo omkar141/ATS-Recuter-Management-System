@@ -356,10 +356,10 @@ export function getFormConfig(moduleName: string) {
   return request<FormConfig>(`/form-configs/${encodeURIComponent(moduleName)}`);
 }
 
-export function saveFormConfig(moduleName: string, fields: FormFieldConfig[]) {
+export function saveFormConfig(moduleName: string, fields: FormFieldConfig[], removedFields: string[] = []) {
   return request<FormConfig>(`/form-configs/${encodeURIComponent(moduleName)}`, {
     method: "PUT",
-    body: JSON.stringify({ fields }),
+    body: JSON.stringify({ fields, removedFields }),
   });
 }
 

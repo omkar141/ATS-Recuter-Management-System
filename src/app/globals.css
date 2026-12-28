@@ -1341,6 +1341,27 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .fb-flag.info { background: #eaf4ff; color: #2b6ba8; }
 .fb-flag.muted { background: #eef1f6; color: #677489; }
 .fb-row-actions { display: flex; align-items: center; gap: 6px; }
+.fb-admin-hint { margin: 0 0 14px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: 12px; }
+.fb-delete-field { color: var(--red); }
+.fb-options-editor { grid-column: 1 / -1; }
+.fb-option-add { display: flex; gap: 8px; }
+.fb-option-add input { flex: 1; min-width: 0; }
+.fb-option-list { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+.fb-option-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 8px 5px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 12px; }
+.fb-option-chip button { display: inline-grid; place-items: center; width: 19px; height: 19px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-soft); color: var(--muted); cursor: pointer; }
+.fb-option-empty { color: var(--muted); font-size: 11px; }
+.smtp-settings-panel { max-width: 920px; padding: 22px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); box-shadow: 0 8px 28px rgba(32, 45, 67, .06); }
+.smtp-settings-heading { display: flex; align-items: center; gap: 13px; margin-bottom: 20px; }
+.smtp-settings-heading h2 { margin: 0; font-size: 18px; }
+.smtp-settings-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+.smtp-settings-icon { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 42px; border-radius: 13px; background: var(--indigo-soft); color: var(--indigo); }
+.smtp-configured-badge { margin-left: auto; padding: 5px 9px; border-radius: 999px; background: #eaf8f0; color: #23764a; font-size: 11px; font-weight: 650; }
+.smtp-secure-toggle { justify-content: center; }
+.smtp-settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; padding-top: 4px; }
+.smtp-settings-note { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 11px; }
+.theme-dark .smtp-settings-panel { background: var(--surface); }
+.theme-dark .smtp-configured-badge { background: #163b2d; color: #9de0b9; }
+@media (max-width: 640px) { .smtp-settings-panel { padding: 15px; } .smtp-settings-heading { align-items: flex-start; flex-wrap: wrap; } .smtp-configured-badge { margin-left: 54px; } .fb-option-add { flex-direction: column; } }
 .fb-field-editor {
   border-top: 1px solid var(--border);
   background: var(--surface-soft);

@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   if (!authConfigurationReady()) return configurationError();
-  if (new URL(request.url).pathname.endsWith("/request-password-reset") && !emailConfigurationReady()) {
+  if (new URL(request.url).pathname.endsWith("/request-password-reset") && !(await emailConfigurationReady())) {
     return configurationError();
   }
   return authHandlers.POST(request);
