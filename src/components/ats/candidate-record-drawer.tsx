@@ -5,6 +5,7 @@ import { FileUser, Pencil, X } from "lucide-react";
 import { downloadDocument, getRecordActivity } from "@/lib/ats-api";
 import type { CandidateRecord, FormConfig, RecordActivity, RecordFile } from "@/lib/ats-data";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 type CandidateTab = "Overview" | "Resumes" | "Skills" | "Submissions" | "Interviews" | "Documents" | "Activity";
 
@@ -52,12 +53,14 @@ export function CandidateRecordDrawer({
   userRole = "user",
   onClose,
   onEdit,
+  onDelete,
 }: {
   record: CandidateRecord;
   formConfig?: FormConfig;
   userRole?: string;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<CandidateTab>("Overview");
   const [activity, setActivity] = useState<RecordActivity[]>([]);
@@ -76,7 +79,7 @@ export function CandidateRecordDrawer({
 
   return <div className="drawer-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <aside className="record-drawer company-record-drawer" role="dialog" aria-modal="true" aria-labelledby="candidate-record-heading">
-      <header className="drawer-header"><div className="drawer-title"><span className="drawer-record-icon"><FileUser size={18} /></span><div><p>Candidate record · {record.id}</p><h2 id="candidate-record-heading">{record.name}</h2></div></div><div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button><button className="icon-button" onClick={onClose} aria-label="Close candidate"><X size={18} /></button></div></header>
+      <header className="drawer-header"><div className="drawer-title"><span className="drawer-record-icon"><FileUser size={18} /></span><div><p>Candidate record · {record.id}</p><h2 id="candidate-record-heading">{record.name}</h2></div></div><div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button>{onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete" />}<button className="icon-button" onClick={onClose} aria-label="Close candidate"><X size={18} /></button></div></header>
       <div className="company-record-meta"><span>{record.status}</span><span>{record.is_draft ? "Draft" : "Saved"}</span><span>Owner: {record.owner}</span><span>Updated {new Date(record.updated).toLocaleDateString("en-US")}</span></div>
       <nav className="company-record-tabs" aria-label="Candidate record sections">{tabs.map((item) => <button type="button" key={item} className={item === tab ? "active" : ""} onClick={() => setTab(item)}>{item}</button>)}</nav>
       <div className="drawer-scroll company-record-content">

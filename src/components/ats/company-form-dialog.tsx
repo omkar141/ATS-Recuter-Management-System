@@ -223,7 +223,7 @@ export function CompanyFormDialog({
 
   function renderSelectInput(field: string, label: string, required = false) {
     const rule = fieldRule(formConfig, field);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, required);
     const list = (masterData[listKeys[field]] ?? []).map((option) => ({ value: option.value, label: option.label }));
@@ -250,7 +250,7 @@ export function CompanyFormDialog({
     placeholder?: string;
   } = {}) {
     const rule = fieldRule(formConfig, field);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, options.required ?? false);
     return <Field key={field} label={fieldLabel(rule, label)} required={req} error={fieldErrors[field]}>
@@ -281,7 +281,7 @@ export function CompanyFormDialog({
 
   function renderParentAccount() {
     const rule = fieldRule(formConfig, "parent_id");
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const opts = companies
       .filter((company) => company.id !== initialRecord?.id)
       .map((company) => ({ value: company.id, label: company.name, meta: company.entity_type }));
@@ -300,7 +300,7 @@ export function CompanyFormDialog({
 
   function renderMultiChoice(field: string, label: string, required = false) {
     const rule = fieldRule(formConfig, field);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, required);
     const selected = stringList(data[field]);
@@ -336,7 +336,7 @@ export function CompanyFormDialog({
 
   function renderBoolean(field: string, label: string) {
     const rule = fieldRule(formConfig, field);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     return <div className="company-form-field" key={field}>
       <ToggleSwitch
         label={fieldLabel(rule, label)}

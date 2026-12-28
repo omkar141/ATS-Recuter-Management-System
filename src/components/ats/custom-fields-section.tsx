@@ -192,8 +192,8 @@ export function CustomFieldsView({
   userRole?: string;
 }) {
   if (!values || Object.keys(values).length === 0) return null;
-  const fields = formConfig?.fields.filter((f) => !f.builtIn && (userRole === "admin" || !f.hiddenRoles.includes("user"))) ?? [];
-  const entries = fields.length > 0
+  const fields = customFieldsFor(formConfig, userRole);
+  const entries = formConfig
     ? fields.filter((f) => values[f.key] !== undefined && values[f.key] !== null && values[f.key] !== "").map((f) => [f.label, values[f.key]] as const)
     : Object.entries(values).filter(([, v]) => v !== undefined && v !== null && v !== "");
 

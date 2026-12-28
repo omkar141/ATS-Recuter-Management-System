@@ -5,6 +5,7 @@ import { Building2, Pencil, X } from "lucide-react";
 import { ApiError, downloadDocument, getRecordActivity } from "@/lib/ats-api";
 import type { CompanyRecord, FormConfig, RecordActivity, RecordFile } from "@/lib/ats-data";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 type CompanyTab = "Overview" | "Locations" | "Contacts" | "Contracts" | "Activity";
 
@@ -87,12 +88,14 @@ export function CompanyRecordDrawer({
   userRole = "user",
   onClose,
   onEdit,
+  onDelete,
 }: {
   record: CompanyRecord;
   formConfig?: FormConfig;
   userRole?: string;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<CompanyTab>("Overview");
   const [activity, setActivity] = useState<RecordActivity[]>([]);
@@ -113,7 +116,7 @@ export function CompanyRecordDrawer({
     <aside className="record-drawer company-record-drawer" role="dialog" aria-modal="true" aria-labelledby="company-record-heading">
       <header className="drawer-header">
         <div className="drawer-title"><span className="drawer-record-icon"><Building2 size={18} /></span><div><p>{record.entity_type === "client" ? "Client" : "Vendor"} record</p><h2 id="company-record-heading">{record.name}</h2></div></div>
-        <div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button><button className="icon-button" onClick={onClose} aria-label="Close record"><X size={18} /></button></div>
+        <div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button>{onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete" />}<button className="icon-button" onClick={onClose} aria-label="Close record"><X size={18} /></button></div>
       </header>
       <div className="company-record-meta"><span>{record.id}</span><span>{record.status}</span><span>{record.is_draft ? "Draft" : "Saved"}</span><span>Updated {new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(new Date(record.updated))}</span></div>
       <nav className="company-record-tabs" aria-label="Company record sections">{tabs.map((item) => <button type="button" className={tab === item ? "active" : ""} key={item} onClick={() => setTab(item)}>{item}</button>)}</nav>

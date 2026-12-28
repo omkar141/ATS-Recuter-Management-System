@@ -6,6 +6,7 @@ import { BriefcaseBusiness, Pencil, X } from "lucide-react";
 import { downloadDocument, getRecordActivity } from "@/lib/ats-api";
 import type { FormConfig, RecordActivity, RecordFile, RequirementRecord } from "@/lib/ats-data";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 type RequirementTab = "Overview" | "Team" | "Activity";
 
@@ -50,12 +51,14 @@ export function RequirementRecordDrawer({
   userRole = "user",
   onClose,
   onEdit,
+  onDelete,
 }: {
   record: RequirementRecord;
   formConfig?: FormConfig;
   userRole?: string;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const [tab, setTab] = useState<RequirementTab>("Overview");
   const [activity, setActivity] = useState<RecordActivity[]>([]);
@@ -75,7 +78,7 @@ export function RequirementRecordDrawer({
     <aside className="record-drawer company-record-drawer" role="dialog" aria-modal="true" aria-labelledby="requirement-record-heading">
       <header className="drawer-header">
         <div className="drawer-title"><span className="drawer-record-icon"><BriefcaseBusiness size={18} /></span><div><p>Requirement · {record.id}</p><h2 id="requirement-record-heading">{record.title || record.name}</h2></div></div>
-        <div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button><button className="icon-button" onClick={onClose} aria-label="Close requirement"><X size={18} /></button></div>
+        <div className="company-record-actions"><button className="secondary-button" onClick={onEdit}><Pencil size={14} />Edit</button>{onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete" />}<button className="icon-button" onClick={onClose} aria-label="Close requirement"><X size={18} /></button></div>
       </header>
       <div className="company-record-meta"><span>{record.status}</span><span>{record.is_draft ? "Draft" : "Saved"}</span><span>Owner: {record.owner}</span><span>Updated {displayDate(record.updated)}</span></div>
       <nav className="company-record-tabs" aria-label="Requirement record sections">{(["Overview", "Team", "Activity"] as const).map((item) => <button type="button" key={item} className={tab === item ? "active" : ""} onClick={() => setTab(item)}>{item}</button>)}</nav>

@@ -6,6 +6,7 @@ import { ApiError, getH1BLookups, getMasterData, uploadDocument } from "@/lib/at
 import type { CustomFieldValues, FormConfig, H1BCost, H1BDocument, H1BRecord, MasterDataOption } from "@/lib/ats-data";
 import { ToggleSwitch } from "@/components/ui/smart-controls";
 import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
+import { fieldLabel, fieldRule, isFieldHidden } from "@/lib/form-config-utils";
 
 type H1BData = Record<string, unknown> & { personal: Record<string, string> };
 
@@ -112,10 +113,16 @@ export function H1BFormDialog({
   }
 
   function field(key: string, label: string, type = "text") {
-    return <label className="company-form-field" key={key}><span>{label}</span>
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, "admin", Boolean(formConfig))) return null;
+    return <label className="company-form-field" key={key}><span>{fieldLabel(rule, label)}</span>
       <input type={type} value={text(data[key])} onChange={(event) => setValue(key, type === "number" ? event.target.value ? Number(event.target.value) : null : event.target.value)} />
       {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
     </label>;
+  }
+
+  function isConfiguredVisible(key: string) {
+    return !isFieldHidden(fieldRule(formConfig, key), "admin", Boolean(formConfig));
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -162,18 +169,18 @@ export function H1BFormDialog({
             {errors[key] && <small className="field-error">{errors[key]}</small>}
           </label>)}
         </div></details>
-        {fieldGroups.slice(1).map(([group, groupFields]) => <details className="company-form-section" open key={group}><summary>{group}</summary><div className="company-form-grid">{groupFields.map(([key, label, type]) => field(key, label, type))}</div></details>)}
+          {fieldGroups.slice(1).map(([group, groupFields]) => <details className="company-form-section" open key={group}><summary>{group}</summary><div className="company-form-grid">{groupFields.map(([key, label, type]) => field(key, label, type))}</div></details>)}
         <details className="company-form-section" open><summary>Related case, status, and actions</summary><div className="company-form-grid">
           <label className="company-form-field"><span>Client</span><select value={text(data.client_id)} onChange={(event) => setValue("client_id", event.target.value || null)}><option value="">Select client…</option>{lookups?.clients.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="company-form-field"><span>Requirement</span><select value={text(data.requirement_id)} onChange={(event) => setValue("requirement_id", event.target.value || null)}><option value="">Select requirement…</option>{lookups?.requirements.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="company-form-field"><span>Attorney</span><select value={text(data.attorney_id)} onChange={(event) => setValue("attorney_id", event.target.value || null)}><option value="">Select attorney…</option>{lookups?.users.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label className="company-form-field"><span>Stage *</span><select required value={text(data.stage)} onChange={(event) => setValue("stage", event.target.value)}>{["Draft", "Lead", "Intake", "LCA", "Petition", "RFE", "Approved", "Joining", "Joined", "On Hold", "Denied", "Dropped", "Closed"].map((item) => <option key={item}>{item}</option>)}</select></label>
+          {isConfiguredVisible("stage") && <label className="company-form-field"><span>{fieldLabel(fieldRule(formConfig, "stage"), "Stage")} *</span><select required value={text(data.stage)} onChange={(event) => setValue("stage", event.target.value)}>{["Draft", "Lead", "Intake", "LCA", "Petition", "RFE", "Approved", "Joining", "Joined", "On Hold", "Denied", "Dropped", "Closed"].map((item) => <option key={item}>{item}</option>)}</select></label>}
           <label className="company-form-field"><span>LCA status</span><select value={text(data.lca_status)} onChange={(event) => setValue("lca_status", event.target.value || null)}><option value="">Select…</option>{["Draft", "Filed", "Certified", "Denied"].map((item) => <option key={item}>{item}</option>)}</select></label>
           <label className="company-form-field"><span>Decision</span><select value={text(data.decision)} onChange={(event) => setValue("decision", event.target.value || null)}><option value="">Select…</option>{["Pending", "Approved", "Denied", "RFE"].map((item) => <option key={item}>{item}</option>)}</select></label>
-          {(["in_us", "premium", "counsel_confirmed"] as const).map((key) => (
+          {(["in_us", "premium", "counsel_confirmed"] as const).filter(isConfiguredVisible).map((key) => (
             <div className="company-form-field" key={key}>
               <ToggleSwitch
-                label={key === "in_us" ? "Currently in US" : key === "premium" ? "Premium processing" : "Counsel confirmed"}
+                label={fieldLabel(fieldRule(formConfig, key), key === "in_us" ? "Currently in US" : key === "premium" ? "Premium processing" : "Counsel confirmed")}
                 checked={data[key] === true}
                 onChange={(next) => setValue(key, next)}
               />

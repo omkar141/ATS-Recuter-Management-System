@@ -4,13 +4,15 @@ import { useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { ApiError } from "@/lib/ats-api";
 import type { PlacementRecord } from "@/lib/ats-data";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 export function PlacementRecordDrawer({
-  record, onClose, onSave,
+  record, onClose, onSave, onDelete,
 }: {
   record: PlacementRecord;
   onClose: () => void;
   onSave: (status: string, version: number) => Promise<PlacementRecord>;
+  onDelete?: () => Promise<void>;
 }) {
   const [status, setStatus] = useState(record.status);
   const [error, setError] = useState("");
@@ -43,6 +45,7 @@ export function PlacementRecordDrawer({
         <button type="button" className="icon-button" onClick={onClose} aria-label="Close record"><X size={19} /></button>
       </header>
       <div className="record-drawer-body">
+        {onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete placement" />}
         <label className="company-form-field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option>Active</option><option>On Hold</option><option>Completed</option><option>Terminated</option></select></label>
         <button type="button" className="primary-button" onClick={() => void save()} disabled={saving || status === current.status}>{saving && <LoaderCircle className="spin" size={15} />}Save status</button>
         {error && <p className="auth-form-error" role="alert">{error}</p>}

@@ -118,7 +118,7 @@ export function SubmissionFormDialog({
     : null;
   const textField = (key: string, label: string, type = "text") => {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     return <label className="company-form-field" key={key}>
       <span>{fieldLabel(rule, label)}{isFieldRequired(rule, false) && <> <b>*</b></>}</span>
       <input type={type} disabled={isFieldReadOnly(rule, userRole)} value={text(data[key])} placeholder={rule?.placeholder || undefined} onChange={(event) => setValue(key, type === "number" ? event.target.value ? Number(event.target.value) : null : event.target.value)} />
@@ -127,7 +127,7 @@ export function SubmissionFormDialog({
   };
   const selectField = (key: string, label: string, options: string[], required = false) => {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const req = isFieldRequired(rule, required);
     return <label className="company-form-field" key={key}>
       <span>{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>

@@ -8,7 +8,7 @@ import { SmtpSettingsPanel } from "@/components/admin/smtp-settings-panel";
 
 type SettingsTab = "forms" | "access" | "smtp";
 
-export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleName: string) => void }) {
+export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleName: string) => void | Promise<void> }) {
   const [tab, setTab] = useState<SettingsTab>("forms");
   return <section className="master-data-page">
     <div className="module-heading"><div>

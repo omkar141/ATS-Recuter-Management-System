@@ -1422,3 +1422,31 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .theme-dark .company-form-actions { background: var(--surface); }
 .theme-dark .record-detail-row { background: var(--surface); }
 .theme-dark .record-drawer-header { background: var(--surface); }
+
+.danger-button {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 11px;
+  border: 1px solid #e7b8bd;
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: #a32c3b;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.danger-button:hover:not(:disabled) { border-color: #d98c95; background: #ffe5e8; }
+.danger-button:disabled { cursor: wait; opacity: .65; }
+.delete-record-action { position: relative; }
+.delete-record-confirm { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 7px; padding: 8px; border: 1px solid #efc8cc; border-radius: 10px; background: var(--surface); box-shadow: 0 8px 22px rgba(68, 23, 31, .1); }
+.delete-record-confirm > span { margin-right: auto; color: var(--text); font-size: 11px; font-weight: 650; white-space: nowrap; }
+.delete-record-confirm .secondary-button, .delete-record-confirm .danger-button { min-height: 32px; height: 32px; font-size: 10px; }
+.delete-record-action > [role="alert"] { position: absolute; z-index: 5; top: calc(100% + 7px); right: 0; width: min(320px, 72vw); margin: 0; padding: 9px 11px; border: 1px solid #efc8cc; border-radius: 8px; background: var(--surface); box-shadow: 0 8px 24px rgba(40, 25, 29, .12); font-size: 11px; }
+.company-record-actions .delete-record-action { display: inline-flex; }
+.drawer-actions .delete-record-action { margin-right: auto; }
+.theme-dark .danger-button { border-color: #71404a; background: #3a2029; color: #ffc6cd; }
+.theme-dark .danger-button:hover:not(:disabled) { background: #4b2732; }
+.theme-dark .delete-record-confirm { border-color: #71404a; }

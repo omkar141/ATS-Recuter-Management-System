@@ -29,7 +29,7 @@ import { WorkspaceSidebar, type WorkspaceUser } from "@/components/ats/workspace
 import { WorkspaceTopbar } from "@/components/ats/workspace-topbar";
 import { ANALYTICS_MODULES } from "@/lib/ats-analytics";
 import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type CustomFieldValues, type FormConfig, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
-import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getMyAccess, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
+import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, deleteRecord as deleteRecordRequest, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getMyAccess, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
 
 const EMPTY_ACTIVITY: RecordActivity[] = [];
 
@@ -74,11 +74,14 @@ export default function AtsWorkspace({
   const [workspaceUser, setWorkspaceUser] = useState(() => user.role === "admin" ? user : { ...user, permissions: {} });
   const recordRequestId = useRef(0);
 
-  function reloadFormConfigs() {
+  async function reloadFormConfigs() {
     if (demoMode) return;
-    getFormConfigs()
-      .then((configs) => setFormConfigs(configs))
-      .catch(() => undefined);
+    try {
+      const configs = await getFormConfigs();
+      setFormConfigs(configs);
+    } catch {
+      // Keep the last working configuration if a refresh fails.
+    }
   }
 
   useEffect(() => {
@@ -587,6 +590,29 @@ export default function AtsWorkspace({
     return updatedRow;
   }
 
+  function canDeleteModule(moduleName: SectionId) {
+    if (demoMode || (moduleName === "H1B" && user.role !== "admin")) return false;
+    if (user.role === "admin") return true;
+    const actions = workspaceUser.permissions?.[moduleName] ?? [];
+    return actions.includes("delete") || actions.includes("manage");
+  }
+
+  async function deleteWorkspaceRecord(id: string, moduleName: SectionId) {
+    await deleteRecordRequest(id);
+    setRecords((current) => ({ ...current, [moduleName]: (current[moduleName] ?? []).filter((row) => row.id !== id) }));
+    setSelectedRecord(null);
+    setSelectedCompany(null);
+    setSelectedCandidate(null);
+    setSelectedRequirement(null);
+    setSelectedSubmission(null);
+    setSelectedH1B(null);
+    setSelectedInterview(null);
+    setSelectedOffer(null);
+    setSelectedPlacement(null);
+    setSelectedBench(null);
+    setSelectedHotlist(null);
+  }
+
   return <div className={`workspace ${darkMode ? "theme-dark" : ""}`}>
     <WorkspaceSidebar
       activeSection={activeSection}
@@ -698,6 +724,7 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedCompany(null)}
       onEdit={() => setIsCompanyFormOpen(true)}
+      onDelete={canDeleteModule("Clients & Vendors") ? () => deleteWorkspaceRecord(selectedCompany.id, "Clients & Vendors") : undefined}
     />}
     {selectedCandidate && !isCandidateFormOpen && <CandidateRecordDrawer
       record={selectedCandidate}
@@ -705,6 +732,7 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedCandidate(null)}
       onEdit={() => setIsCandidateFormOpen(true)}
+      onDelete={canDeleteModule("Candidates") ? () => deleteWorkspaceRecord(selectedCandidate.id, "Candidates") : undefined}
     />}
     {selectedRequirement && !isRequirementFormOpen && <RequirementRecordDrawer
       record={selectedRequirement}
@@ -712,6 +740,7 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedRequirement(null)}
       onEdit={() => setIsRequirementFormOpen(true)}
+      onDelete={canDeleteModule("Requirements") ? () => deleteWorkspaceRecord(selectedRequirement.id, "Requirements") : undefined}
     />}
     {selectedSubmission && !isSubmissionFormOpen && <SubmissionRecordDrawer
       record={selectedSubmission}
@@ -719,12 +748,14 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedSubmission(null)}
       onEdit={() => setIsSubmissionFormOpen(true)}
+      onDelete={canDeleteModule("Submissions") ? () => deleteWorkspaceRecord(selectedSubmission.id, "Submissions") : undefined}
     />}
     {selectedH1B && !isH1BFormOpen && user.role === "admin" && <H1BRecordDrawer
       record={selectedH1B}
       formConfig={formConfigs["H1B"]}
       onClose={() => setSelectedH1B(null)}
       onEdit={() => setIsH1BFormOpen(true)}
+      onDelete={canDeleteModule("H1B") ? () => deleteWorkspaceRecord(selectedH1B.id, "H1B") : undefined}
     />}
     {selectedInterview && !isWorkflowFormOpen && <InterviewOfferRecordDrawer
       record={selectedInterview}
@@ -733,6 +764,7 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedInterview(null)}
       onEdit={() => setIsWorkflowFormOpen(true)}
+      onDelete={canDeleteModule("Interviews & Offers") ? () => deleteWorkspaceRecord(selectedInterview.id, "Interviews & Offers") : undefined}
     />}
     {selectedOffer && !isWorkflowFormOpen && <InterviewOfferRecordDrawer
       record={selectedOffer}
@@ -742,11 +774,13 @@ export default function AtsWorkspace({
       onClose={() => setSelectedOffer(null)}
       onEdit={() => setIsWorkflowFormOpen(true)}
       onStartPlacement={() => void startPlacement(selectedOffer)}
+      onDelete={canDeleteModule("Interviews & Offers") ? () => deleteWorkspaceRecord(selectedOffer.id, "Interviews & Offers") : undefined}
     />}
     {selectedPlacement && <PlacementRecordDrawer
       record={selectedPlacement}
       onClose={() => setSelectedPlacement(null)}
       onSave={savePlacement}
+      onDelete={canDeleteModule("Placements") ? () => deleteWorkspaceRecord(selectedPlacement.id, "Placements") : undefined}
     />}
     {selectedBench && !isBenchHotlistFormOpen && <BenchHotlistRecordDrawer
       record={selectedBench}
@@ -755,6 +789,7 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedBench(null)}
       onEdit={() => setIsBenchHotlistFormOpen(true)}
+      onDelete={canDeleteModule("Bench") ? () => deleteWorkspaceRecord(selectedBench.id, "Bench") : undefined}
     />}
     {selectedHotlist && !isBenchHotlistFormOpen && <BenchHotlistRecordDrawer
       record={selectedHotlist}
@@ -763,12 +798,14 @@ export default function AtsWorkspace({
       userRole={user.role}
       onClose={() => setSelectedHotlist(null)}
       onEdit={() => setIsBenchHotlistFormOpen(true)}
+      onDelete={canDeleteModule("Hotlists") ? () => deleteWorkspaceRecord(selectedHotlist.id, "Hotlists") : undefined}
     />}
     {selectedRecord && <RecordDrawer
       row={selectedRecord}
       demoMode={demoMode}
       initialActivity={recordActivity[selectedRecord.id] ?? EMPTY_ACTIVITY}
       onSave={(changes) => updateRecord(selectedRecord, changes)}
+      onDelete={canDeleteModule(activeSection) ? () => deleteWorkspaceRecord(selectedRecord.id, activeSection) : undefined}
       onClose={() => setSelectedRecord(null)}
     />}
   </div>;

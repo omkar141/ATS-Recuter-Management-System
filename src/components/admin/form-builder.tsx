@@ -37,7 +37,7 @@ function slugifyKey(label: string) {
   return cleaned ? `cf_${cleaned}` : `cf_field_${Date.now().toString(36)}`;
 }
 
-export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: string) => void }) {
+export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: string) => void | Promise<void> }) {
   const [selectedModule, setSelectedModule] = useState<string>("Candidates");
   const [fields, setFields] = useState<FormFieldConfig[]>([]);
   const [removedFields, setRemovedFields] = useState<string[]>([]);
@@ -116,7 +116,7 @@ export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: st
       setRemovedFields((current) => [...new Set([...current, key])]);
     }
     if (expandedKey === key) setExpandedKey(null);
-    setNotice("");
+    setNotice("Field removed from this form. Save configuration to publish the change.");
   }
 
   function addCustomField() {
@@ -182,7 +182,7 @@ export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: st
       setFields(saved.fields);
       setRemovedFields(saved.removedFields ?? []);
       setNotice(`${selectedModule} form configuration saved (v${saved.version}).`);
-      onConfigSaved?.(selectedModule);
+      await onConfigSaved?.(selectedModule);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save form configuration.");
     } finally {
@@ -200,7 +200,7 @@ export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: st
       setRemovedFields(defaults.removedFields ?? []);
       setExpandedKey(null);
       setNotice(`${selectedModule} form reset to default settings.`);
-      onConfigSaved?.(selectedModule);
+      await onConfigSaved?.(selectedModule);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not reset form configuration.");
     } finally {

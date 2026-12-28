@@ -4,8 +4,10 @@ export function fieldRule(config: FormConfig | null | undefined, key: string): F
   return config?.fields.find((item) => item.key === key);
 }
 
-export function isFieldHidden(rule: FormFieldConfig | undefined, role: string): boolean {
-  if (!rule) return false;
+export function isFieldHidden(rule: FormFieldConfig | undefined, role: string, hasConfiguration = false): boolean {
+  // No config yet means the form should use its built-in fallback. Once a
+  // config has loaded, a missing field means the administrator removed it.
+  if (!rule) return hasConfiguration;
   if (role === "admin") return !rule.visible;
   return !rule.visible || rule.hiddenRoles.includes("user");
 }

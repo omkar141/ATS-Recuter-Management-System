@@ -3,9 +3,10 @@
 import { Pencil, X } from "lucide-react";
 import type { BenchRecord, FormConfig, HotlistRecord } from "@/lib/ats-data";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 export function BenchHotlistRecordDrawer({
-  record, kind, formConfig, userRole = "user", onClose, onEdit,
+  record, kind, formConfig, userRole = "user", onClose, onEdit, onDelete,
 }: {
   record: BenchRecord | HotlistRecord;
   kind: "bench" | "hotlist";
@@ -13,6 +14,7 @@ export function BenchHotlistRecordDrawer({
   userRole?: string;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const isBench = kind === "bench";
   const fields: Array<[string, string]> = isBench
@@ -28,6 +30,7 @@ export function BenchHotlistRecordDrawer({
       </header>
       <div className="record-drawer-body">
         <button type="button" className="secondary-button" onClick={onEdit}><Pencil size={15} /> Edit</button>
+        {onDelete && <DeleteRecordAction onDelete={onDelete} label={isBench ? "Delete bench profile" : "Delete hotlist"} />}
         {!isBench && <p className="record-drawer-meta">Campaign data is saved locally; no email is sent from this workspace.</p>}
         <dl className="record-detail-list">{fields.map(([key, label]) => {
           const value = values[key];

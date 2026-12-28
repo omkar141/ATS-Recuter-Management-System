@@ -215,7 +215,7 @@ export function CandidateFormDialog({
 
   function field(fieldKey: string, label: string, options: { type?: string; required?: boolean; maxLength?: number } = {}) {
     const rule = fieldRule(formConfig, fieldKey);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, options.required ?? false);
     const isLookup = Boolean(lookupKeys[fieldKey]);
@@ -270,7 +270,7 @@ export function CandidateFormDialog({
 
   function multiChoice(key: string, label: string, listKey = key) {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, key === "engagement_prefs");
     const options = masterData[lookupKeys[listKey]] ?? [];
@@ -289,7 +289,7 @@ export function CandidateFormDialog({
 
   function skillList(key: "primary_skills" | "secondary_skills", label: string, required = false) {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, userRole)) return null;
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, userRole);
     const req = isFieldRequired(rule, required);
     const selected = Array.isArray(data[key]) ? data[key] as CandidateSkill[] : [];

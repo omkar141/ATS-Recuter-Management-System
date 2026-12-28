@@ -214,17 +214,69 @@ export function createRecordsRouter(pool, requireSession) {
   });
 
   router.delete("/:id", async (req, res) => {
-    const [existing] = await pool.execute("SELECT module FROM ats_records WHERE id = ? LIMIT 1", [req.params.id]);
-    if (existing.length === 0) return res.status(404).json({ message: "Record not found." });
-    if (existing[0].module === "H1B" && req.session.user.role !== "admin") {
-      return res.status(403).json({ message: "H1B case access is restricted to administrators." });
-    }
-    if (!moduleAllowed(req, existing[0].module, "delete")) return res.status(403).json({ message: `Your assigned role does not allow delete access to ${existing[0].module}.` });
-    if (SPECIALIZED_MODULES.has(existing[0].module)) {
-      return res.status(409).json({ message: "This module does not support generic record deletion." });
-    }
-    const [result] = await pool.execute("DELETE FROM ats_records WHERE id = ?", [req.params.id]);
-    if (result.affectedRows === 0) return res.status(404).json({ message: "Record not found." });
+    const result = await withTransaction(pool, async (connection) => {
+      const [existing] = await connection.execute("SELECT module FROM ats_records WHERE id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      if (existing.length === 0) return { missing: true };
+      const moduleName = existing[0].module;
+      if (moduleName === "H1B" && req.session.user.role !== "admin") return { forbidden: "H1B case access is restricted to administrators." };
+      if (!moduleAllowed(req, moduleName, "delete")) return { forbidden: `Your assigned role does not allow delete access to ${moduleName}.` };
+
+      const referenceQueries = {
+        Candidates: [
+          ["SELECT COUNT(*) AS total FROM ats_submissions WHERE candidate_id = ?", "submissions"],
+          ["SELECT COUNT(*) AS total FROM ats_placements WHERE candidate_id = ?", "placements"],
+          ["SELECT COUNT(*) AS total FROM ats_bench_profiles WHERE candidate_id = ?", "bench profiles"],
+          ["SELECT COUNT(*) AS total FROM ats_h1b_cases WHERE candidate_id = ?", "H1B cases"],
+          ["SELECT COUNT(*) AS total FROM ats_hotlists WHERE JSON_CONTAINS(candidate_ids, JSON_QUOTE(?))", "hotlists"],
+        ],
+        "Clients & Vendors": [
+          ["SELECT COUNT(*) AS total FROM ats_requirements WHERE client_id = ? OR end_client_id = ? OR vendor_id = ?", "requirements"],
+          ["SELECT COUNT(*) AS total FROM ats_placements WHERE client_id = ?", "placements"],
+          ["SELECT COUNT(*) AS total FROM ats_h1b_cases WHERE client_id = ?", "H1B cases"],
+          ["SELECT COUNT(*) AS total FROM ats_companies WHERE parent_id = ?", "child companies"],
+          ["SELECT COUNT(*) AS total FROM ats_candidates WHERE vendor_id = ?", "candidate vendor links"],
+          ["SELECT COUNT(*) AS total FROM ats_candidates a JOIN ats_company_contacts c ON c.id = a.vendor_contact_id WHERE c.company_id = ?", "candidate vendor contacts"],
+          ["SELECT COUNT(*) AS total FROM ats_requirements q JOIN ats_company_contacts c ON c.id = q.contact_id WHERE c.company_id = ?", "requirement contacts"],
+          ["SELECT COUNT(*) AS total FROM ats_submissions s JOIN ats_company_contacts c ON c.id = s.client_contact_id WHERE c.company_id = ?", "submission contacts"],
+        ],
+        Requirements: [
+          ["SELECT COUNT(*) AS total FROM ats_submissions WHERE requirement_id = ?", "submissions"],
+          ["SELECT COUNT(*) AS total FROM ats_placements WHERE requirement_id = ?", "placements"],
+          ["SELECT COUNT(*) AS total FROM ats_h1b_cases WHERE requirement_id = ?", "H1B cases"],
+        ],
+        Submissions: [
+          ["SELECT COUNT(*) AS total FROM ats_interviews WHERE submission_id = ?", "interviews"],
+          ["SELECT COUNT(*) AS total FROM ats_offers WHERE submission_id = ?", "offers"],
+          ["SELECT COUNT(*) AS total FROM ats_placements WHERE submission_id = ?", "placements"],
+        ],
+        "Interviews & Offers": [
+          ["SELECT COUNT(*) AS total FROM ats_placements WHERE offer_id = ?", "placements"],
+        ],
+      };
+      const referencedBy = [];
+      for (const [query, label] of referenceQueries[moduleName] ?? []) {
+        const params = moduleName === "Clients & Vendors" && query.includes("client_id = ? OR")
+          ? [req.params.id, req.params.id, req.params.id]
+          : [req.params.id];
+        const [rows] = await connection.execute(query, params);
+        if (Number(rows[0]?.total ?? 0) > 0) referencedBy.push(label);
+      }
+      if (referencedBy.length) return { referencedBy };
+
+      try {
+        const [deleted] = await connection.execute("DELETE FROM ats_records WHERE id = ?", [req.params.id]);
+        if (deleted.affectedRows === 0) return { deleted: false };
+        await connection.execute("DELETE FROM ats_record_activity WHERE record_id = ?", [req.params.id]);
+        return { deleted: true };
+      } catch (error) {
+        if (error?.code === "ER_ROW_IS_REFERENCED_2") return { referencedBy: ["linked records"] };
+        throw error;
+      }
+    });
+    if (result.missing) return res.status(404).json({ message: "Record not found." });
+    if (result.forbidden) return res.status(403).json({ message: result.forbidden });
+    if (result.referencedBy) return res.status(409).json({ message: `This record is linked to ${result.referencedBy.join(", ")}. Remove or reassign those records before deleting it.` });
+    if (!result.deleted) return res.status(404).json({ message: "Record not found." });
     return res.status(204).end();
   });
 

@@ -6,6 +6,7 @@ import type { RecordActivity, RecordRow } from "@/lib/ats-data";
 import type { RecordChanges } from "@/lib/ats-api";
 import { getRecordActivity } from "@/lib/ats-api";
 import { StatusPill } from "@/components/ats/status-pill";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 const fieldLabels: Record<string, string> = {
   name: "Name",
@@ -22,7 +23,7 @@ type RecordDrawerProps = {
   onClose: () => void;
 };
 
-export function RecordDrawer({ row, demoMode, initialActivity, onSave, onClose }: RecordDrawerProps) {
+export function RecordDrawer({ row, demoMode, initialActivity, onSave, onDelete, onClose }: RecordDrawerProps & { onDelete?: () => Promise<void> }) {
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(row.name);
   const [detail, setDetail] = useState(row.detail);
@@ -152,7 +153,7 @@ export function RecordDrawer({ row, demoMode, initialActivity, onSave, onClose }
       <div className="drawer-actions">
         {isEditing
           ? <><button className="secondary-button" type="button" onClick={cancelEdit} disabled={isSaving}>Cancel</button><button className="primary-button" type="submit" form="record-edit-form" disabled={isSaving}>{isSaving ? "Saving…" : "Save changes"}</button></>
-          : <><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={() => setIsEditing(true)}><Pencil size={15} />Edit record</button></>}
+          : <>{onDelete && <DeleteRecordAction onDelete={onDelete} />}<button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={() => setIsEditing(true)}><Pencil size={15} />Edit record</button></>}
       </div>
     </aside>
   </div>;

@@ -6,6 +6,7 @@ import { revealH1B } from "@/lib/ats-api";
 import type { FormConfig, H1BRecord } from "@/lib/ats-data";
 import { StatusPill } from "@/components/ats/status-pill";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 const privateLabels = {
   date_of_birth: "Date of birth",
@@ -18,11 +19,13 @@ export function H1BRecordDrawer({
   formConfig,
   onClose,
   onEdit,
+  onDelete,
 }: {
   record: H1BRecord;
   formConfig?: FormConfig;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const [reason, setReason] = useState("");
   const [revealed, setRevealed] = useState<Partial<Record<keyof typeof privateLabels, string | null>>>({});
@@ -73,7 +76,7 @@ export function H1BRecordDrawer({
         <div className="drawer-section"><h3>Costs</h3>{record.costs.map((item) => <div className="detail-row" key={item.id ?? item.type}><span>{item.type}</span><strong>{item.amount.toFixed(2)}{item.paid_by ? ` · ${item.paid_by}` : ""}</strong></div>)}</div>
         <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole="admin" />
       </div>
-      <div className="drawer-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit case</button></div>
+      <div className="drawer-actions">{onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete case" />}<button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit case</button></div>
     </aside>
   </div>;
 }

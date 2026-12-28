@@ -3,6 +3,7 @@
 import { ArrowRight, Pencil, X } from "lucide-react";
 import type { FormConfig, InterviewRecord, OfferRecord } from "@/lib/ats-data";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 function show(value: unknown) {
   if (value === null || value === undefined || value === "") return "—";
@@ -22,7 +23,7 @@ function show(value: unknown) {
 }
 
 export function InterviewOfferRecordDrawer({
-  record, kind, formConfig, userRole = "user", onClose, onEdit, onStartPlacement,
+  record, kind, formConfig, userRole = "user", onClose, onEdit, onStartPlacement, onDelete,
 }: {
   record: InterviewRecord | OfferRecord;
   kind: "interview" | "offer";
@@ -31,6 +32,7 @@ export function InterviewOfferRecordDrawer({
   onClose: () => void;
   onEdit: () => void;
   onStartPlacement?: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const isInterview = kind === "interview";
   const fields: Array<[string, string]> = isInterview
@@ -64,6 +66,7 @@ export function InterviewOfferRecordDrawer({
       <div className="record-drawer-body">
         <div className="record-drawer-actions">
           <button type="button" className="secondary-button" onClick={onEdit}><Pencil size={15} /> Edit</button>
+          {onDelete && <DeleteRecordAction onDelete={onDelete} label={isInterview ? "Delete interview" : "Delete offer"} />}
           {!isInterview && record.status === "Accepted" && onStartPlacement && <button type="button" className="primary-button" onClick={onStartPlacement}>Start placement <ArrowRight size={15} /></button>}
         </div>
         <dl className="record-detail-list">{fields.map(([key, label]) => {

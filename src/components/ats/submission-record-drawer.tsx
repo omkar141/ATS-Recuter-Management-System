@@ -4,6 +4,7 @@ import { Pencil, X } from "lucide-react";
 import type { FormConfig, SubmissionRecord } from "@/lib/ats-data";
 import { StatusPill } from "@/components/ats/status-pill";
 import { CustomFieldsView } from "@/components/ats/custom-fields-section";
+import { DeleteRecordAction } from "@/components/ats/delete-record-action";
 
 export function SubmissionRecordDrawer({
   record,
@@ -11,12 +12,14 @@ export function SubmissionRecordDrawer({
   userRole = "user",
   onClose,
   onEdit,
+  onDelete,
 }: {
   record: SubmissionRecord;
   formConfig?: FormConfig;
   userRole?: string;
   onClose: () => void;
   onEdit: () => void;
+  onDelete?: () => Promise<void>;
 }) {
   const rows: Array<[string, unknown]> = [
     ["Candidate", record.name?.split(" — ")[0] ?? record.candidate_id],
@@ -48,7 +51,7 @@ export function SubmissionRecordDrawer({
         </div>
         <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
       </div>
-      <div className="drawer-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit submission</button></div>
+      <div className="drawer-actions">{onDelete && <DeleteRecordAction onDelete={onDelete} label="Delete submission" />}<button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit submission</button></div>
     </aside>
   </div>;
 }

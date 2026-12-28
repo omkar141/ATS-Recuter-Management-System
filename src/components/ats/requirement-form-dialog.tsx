@@ -144,7 +144,7 @@ export function RequirementFormDialog({
 
   function field(key: string, label: string, options: { required?: boolean; type?: string; maxLength?: number; listKey?: string } = {}) {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, user.role)) return null;
+    if (isFieldHidden(rule, user.role, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, user.role);
     const req = isFieldRequired(rule, options.required ?? false);
     const list = options.listKey ? (masterData[options.listKey] ?? []).map((opt) => ({ value: opt.value, label: opt.label })) : [];
@@ -220,7 +220,7 @@ export function RequirementFormDialog({
 
   function multiChoice(key: string, label: string, required = false, masterKey?: string) {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, user.role)) return null;
+    if (isFieldHidden(rule, user.role, Boolean(formConfig))) return null;
     const readOnly = isFieldReadOnly(rule, user.role);
     const req = isFieldRequired(rule, required);
     const selected = asList(data[key]);
@@ -249,7 +249,7 @@ export function RequirementFormDialog({
 
   function booleanField(key: string, label: string, required = false) {
     const rule = fieldRule(formConfig, key);
-    if (isFieldHidden(rule, user.role)) return null;
+    if (isFieldHidden(rule, user.role, Boolean(formConfig))) return null;
     return <div className="company-form-field" key={key} ref={(element) => { refs.current[key] = element; }}>
       <ToggleSwitch
         label={`${fieldLabel(rule, label)}${isFieldRequired(rule, required) ? " *" : ""}`}

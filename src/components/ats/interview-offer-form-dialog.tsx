@@ -6,6 +6,7 @@ import { ApiError, getInterviewLookups, getMasterData, getOfferLookups, uploadDo
 import type { CustomFieldValues, FormConfig, InterviewRecord, MasterDataOption, OfferRecord, RecordFile } from "@/lib/ats-data";
 import { ToggleSwitch } from "@/components/ui/smart-controls";
 import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
+import { fieldLabel, fieldRule, isFieldHidden, isFieldRequired } from "@/lib/form-config-utils";
 
 type WorkflowData = Record<string, unknown>;
 type Props = {
@@ -180,8 +181,13 @@ export function InterviewOfferFormDialog({
   }
 
   const fields = kind === "interview" ? interviewFields : offerFields;
+  const formConfig = kind === "interview" ? interviewFormConfig : offerFormConfig;
   const renderField = (field: (typeof fields)[number]) => {
     const [key, label, type, required] = field;
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
+    const configuredLabel = fieldLabel(rule, label);
+    const configuredRequired = isFieldRequired(rule, required ?? false);
     const fieldOptions = key === "status"
       ? kind === "interview"
         ? ["Scheduled", "Rescheduled", "Completed", "Cancelled", "No show"]
@@ -193,15 +199,20 @@ export function InterviewOfferFormDialog({
         ? lookups.users.map((item) => ({ value: item.id, label: item.name }))
         : fieldOptions.map((value) => ({ value, label: value }));
     return <label className="company-form-field" key={key}>
-      <span>{label}{required && <> <b>*</b></>}</span>
-      {type === "select" ? <select required={required} value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value || null)}>
+      <span>{configuredLabel}{configuredRequired && <> <b>*</b></>}</span>
+      {type === "select" ? <select required={configuredRequired} value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value || null)}>
         <option value="">Select…</option>{selectOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select> : <input required={required} type={type} value={stringify(data[key])} onChange={(event) => {
+      </select> : <input required={configuredRequired} type={type} value={stringify(data[key])} onChange={(event) => {
         const value = event.target.value;
         setValue(key, type === "number" ? value ? Number(value) : null : value);
       }} />}
       {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
     </label>;
+  };
+  const configuredTextArea = (key: string, label: string) => {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole, Boolean(formConfig))) return null;
+    return <label className="company-form-field" key={key}><span>{fieldLabel(rule, label)}{isFieldRequired(rule) && <> <b>*</b></>}</span><textarea required={isFieldRequired(rule)} value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value)} />{errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}</label>;
   };
   const fileLabel = (key: "offer_file" | "signed_file", label: string) => {
     const file = data[key] as RecordFile | null;
@@ -250,17 +261,17 @@ export function InterviewOfferFormDialog({
               </button>
             </div>
           </details>
-          <label className="company-form-field"><span>Preparation notes</span><textarea value={stringify(data.prep_notes)} onChange={(event) => setValue("prep_notes", event.target.value)} /></label>
+          {configuredTextArea("prep_notes", "Preparation notes")}
           {errors.panel && <small className="field-error">{errors.panel}</small>}
           {errors.interview_date && <small className="field-error">{errors.interview_date}</small>}
           {errors.time_zone && <small className="field-error">{errors.time_zone}</small>}
           {errors.meeting_url && <small className="field-error">{errors.meeting_url}</small>}
           {errors.dial_in && <small className="field-error">{errors.dial_in}</small>}
           {errors.location && <small className="field-error">{errors.location}</small>}
-          {["comments", "next_step"].map((key) => <label className="company-form-field" key={key}><span>{key === "comments" ? "Feedback comments" : "Next step"}</span><textarea value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value)} />{errors[key] && <small className="field-error">{errors[key]}</small>}</label>)}
-          <div className="company-form-field">
-            <ToggleSwitch label="Calendar invite request recorded" checked={data.send_invite === true} onChange={(next) => setValue("send_invite", next)} />
-          </div>
+          {["comments", "next_step"].map((key) => configuredTextArea(key, key === "comments" ? "Feedback comments" : "Next step"))}
+          {(!formConfig || !isFieldHidden(fieldRule(formConfig, "send_invite"), userRole, true)) && <div className="company-form-field">
+            <ToggleSwitch label={fieldLabel(fieldRule(formConfig, "send_invite"), "Calendar invite request recorded")} checked={data.send_invite === true} onChange={(next) => setValue("send_invite", next)} />
+          </div>}
         </> : <>
           {fileLabel("offer_file", "Offer document")}
           {fileLabel("signed_file", "Signed document")}
@@ -288,13 +299,13 @@ export function InterviewOfferFormDialog({
               </button>
             </div>
           </details>
-          <label className="company-form-field"><span>Benefits</span><textarea value={stringify(data.benefits)} onChange={(event) => setValue("benefits", event.target.value)} /></label>
-          <label className="company-form-field"><span>Offer notes</span><textarea value={stringify(data.notes)} onChange={(event) => setValue("notes", event.target.value)} /></label>
+          {configuredTextArea("benefits", "Benefits")}
+          {configuredTextArea("notes", "Offer notes")}
           {errors.start_date && <small className="field-error">{errors.start_date}</small>}
           {errors.end_date && <small className="field-error">{errors.end_date}</small>}
           {errors.pay_rate && <small className="field-error">{errors.pay_rate}</small>}
           {errors.onboarding && <small className="field-error">{errors.onboarding}</small>}
-          {errors.decline_reason && <label className="company-form-field"><span>Decline reason</span><textarea value={stringify(data.decline_reason)} onChange={(event) => setValue("decline_reason", event.target.value)} /></label>}
+          {configuredTextArea("decline_reason", "Decline reason")}
         </>}
         <CustomFieldsSection
           formConfig={kind === "interview" ? interviewFormConfig : offerFormConfig}
