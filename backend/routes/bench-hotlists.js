@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
@@ -125,6 +126,7 @@ async function readHotlist(connection, id) {
 export function createBenchRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Bench"));
   router.get("/lookups", async (_req, res) => {
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,
@@ -241,6 +243,7 @@ export function createBenchRouter(pool, requireSession) {
 export function createHotlistsRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Hotlists"));
   router.get("/lookups", async (_req, res) => {
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,

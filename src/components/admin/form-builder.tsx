@@ -26,6 +26,7 @@ const FIELD_TYPES: Array<{ value: FormFieldType; label: string }> = [
   { value: "email", label: "Email" },
   { value: "phone", label: "Phone" },
   { value: "url", label: "Website URL" },
+  { value: "file", label: "File upload" },
   { value: "select", label: "Dropdown (single select)" },
   { value: "multiselect", label: "Multi-select (pills / chips)" },
   { value: "toggle", label: "Yes / No switch" },
@@ -202,21 +203,15 @@ export function FormBuilder({ onConfigSaved }: { onConfigSaved?: (moduleName: st
 
   return (
     <div className="form-builder">
-      <div className="form-builder-modules" role="tablist" aria-label="Module forms">
-        {MODULES.map((mod) => (
-          <button
-            key={mod}
-            type="button"
-            role="tab"
-            aria-selected={selectedModule === mod}
-            className={`pill-chip ${selectedModule === mod ? "pill-chip-active" : ""}`}
-            onClick={() => selectModule(mod)}
-          >
-            {mod}
-          </button>
-        ))}
+      <div className="form-builder-module-picker">
+        <label htmlFor="form-builder-module">Configure module</label>
+        <select id="form-builder-module" value={selectedModule} onChange={(event) => selectModule(event.target.value)}>
+          {MODULES.map((mod) => (
+            <option key={mod} value={mod}>{mod}</option>
+          ))}
+        </select>
+        <span>{MODULES.length} configurable modules</span>
       </div>
-
       <div className="form-builder-toolbar">
         <div>
           <h2><SlidersHorizontal size={16} /> {selectedModule} form fields</h2>

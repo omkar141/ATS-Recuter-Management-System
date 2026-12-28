@@ -27,6 +27,12 @@ const selectRecord = `
   LEFT JOIN ats_companies c ON c.record_id = r.id
 `;
 
+function moduleAllowed(req, moduleName, action) {
+  if (!req.accessPermissions || req.session?.user?.role === "admin") return true;
+  const allowed = req.accessPermissions[moduleName] ?? [];
+  return allowed.includes("manage") || allowed.includes(action);
+}
+
 function recordFromRow(row) {
   return {
     ...row,
@@ -60,6 +66,7 @@ export function createRecordsRouter(pool, requireSession) {
     if (moduleName === "H1B" && req.session.user.role !== "admin") {
       return res.status(403).json({ message: "H1B case access is restricted to administrators." });
     }
+    if (!moduleAllowed(req, moduleName, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${moduleName}.` });
 
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
     const values = [moduleName];
@@ -81,6 +88,7 @@ export function createRecordsRouter(pool, requireSession) {
     if (rows[0].module === "H1B" && req.session.user.role !== "admin") {
       return res.status(403).json({ message: "H1B case access is restricted to administrators." });
     }
+    if (!moduleAllowed(req, rows[0].module, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${rows[0].module}.` });
     return res.json(recordFromRow(rows[0]));
   });
 
@@ -90,6 +98,7 @@ export function createRecordsRouter(pool, requireSession) {
     if (records[0].module === "H1B" && req.session.user.role !== "admin") {
       return res.status(403).json({ message: "H1B case access is restricted to administrators." });
     }
+    if (!moduleAllowed(req, records[0].module, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${records[0].module}.` });
 
     const [rows] = await pool.execute(
       "SELECT id, action, actor_name AS actor, changes, created_at AS createdAt FROM ats_record_activity WHERE record_id = ? ORDER BY created_at DESC LIMIT 100",
@@ -106,6 +115,7 @@ export function createRecordsRouter(pool, requireSession) {
     if (SPECIALIZED_MODULES.has(module)) {
       return res.status(409).json({ message: "Use the module-specific form to create this record." });
     }
+    if (!moduleAllowed(req, module, "create")) return res.status(403).json({ message: `Your assigned role does not allow create access to ${module}.` });
     if (typeof detail !== "string" || detail.length > 5000 || typeof email !== "string" || email.length > 254) {
       return res.status(400).json({ message: "Record details or email are invalid." });
     }
@@ -165,6 +175,7 @@ export function createRecordsRouter(pool, requireSession) {
       );
       if (existing.length === 0) return null;
       if (existing[0].module === "H1B" && req.session.user.role !== "admin") return { forbidden: true };
+      if (!moduleAllowed(req, existing[0].module, "edit")) return { forbidden: true };
       if (SPECIALIZED_MODULES.has(existing[0].module)) return { specialized: true };
 
       const values = Object.fromEntries(entries.map(([key, value]) => [
@@ -208,6 +219,7 @@ export function createRecordsRouter(pool, requireSession) {
     if (existing[0].module === "H1B" && req.session.user.role !== "admin") {
       return res.status(403).json({ message: "H1B case access is restricted to administrators." });
     }
+    if (!moduleAllowed(req, existing[0].module, "delete")) return res.status(403).json({ message: `Your assigned role does not allow delete access to ${existing[0].module}.` });
     if (SPECIALIZED_MODULES.has(existing[0].module)) {
       return res.status(409).json({ message: "This module does not support generic record deletion." });
     }

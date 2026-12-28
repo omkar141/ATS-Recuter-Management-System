@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Clients & Vendors";
@@ -324,6 +325,7 @@ function mainDetail(payload) {
 export function createCompaniesRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Clients & Vendors"));
 
   router.get("/", async (_req, res) => {
     const [rows] = await pool.execute(

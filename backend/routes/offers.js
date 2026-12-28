@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
@@ -259,6 +260,7 @@ async function insertOffer(connection, id, data, draft, user) {
 export function createOffersRouter(pool, requireSession, { onStartPlacement } = {}) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Interviews & Offers"));
 
   router.get("/lookups", async (_req, res) => {
     const [submissions] = await pool.execute(
@@ -361,7 +363,7 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       const changes = {};
       for (const key of fields) {
-        const previous = parseJson(existing[key]) ?? null;
+        const previous = (jsonFields.has(key) ? parseJson(existing[key]) : existing[key]) ?? null;
         const next = data[key] ?? null;
         if (JSON.stringify(previous) !== JSON.stringify(next)) changes[key] = { from: previous, to: next };
       }

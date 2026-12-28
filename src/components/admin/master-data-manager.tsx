@@ -1,15 +1,17 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertTriangle, ListChecks, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { AlertTriangle, ListChecks, Plus, RefreshCw, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { addMasterData, getMasterData, updateMasterData } from "@/lib/ats-api";
 import type { MasterDataOption } from "@/lib/ats-data";
 import { FormBuilder } from "@/components/admin/form-builder";
+import { RoleAccessManager } from "@/components/admin/role-access-manager";
 
 export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleName: string) => void }) {
-  const [adminTab, setAdminTab] = useState<"forms" | "lists">("forms");
+  const [adminTab, setAdminTab] = useState<"forms" | "lists" | "access">("forms");
   const [lists, setLists] = useState<Record<string, MasterDataOption[]>>({});
   const [listKey, setListKey] = useState("");
+  const [activeListKey, setActiveListKey] = useState("");
   const [value, setValue] = useState("");
   const [label, setLabel] = useState("");
   const [filter, setFilter] = useState("");
@@ -20,7 +22,9 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
 
   async function reload() {
     try {
-      setLists(await getMasterData(true));
+      const nextLists = await getMasterData(true);
+      setLists(nextLists);
+      setActiveListKey((current) => current && nextLists[current] ? current : Object.keys(nextLists).sort()[0] ?? "");
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load master data.");
@@ -32,7 +36,7 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
   useEffect(() => {
     let current = true;
     getMasterData(true)
-      .then((options) => { if (current) setLists(options); })
+      .then((options) => { if (current) { setLists(options); setActiveListKey(Object.keys(options).sort()[0] ?? ""); } })
       .catch((cause: unknown) => { if (current) setError(cause instanceof Error ? cause.message : "Could not load master data."); })
       .finally(() => { if (current) setIsLoading(false); });
     return () => { current = false; };
@@ -113,11 +117,14 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
         <button type="button" role="tab" aria-selected={adminTab === "lists"} className={adminTab === "lists" ? "active" : ""} onClick={() => setAdminTab("lists")}>
           <ListChecks size={15} /> Dropdown Lists (Master Data)
         </button>
+        <button type="button" role="tab" aria-selected={adminTab === "access"} className={adminTab === "access" ? "active" : ""} onClick={() => setAdminTab("access")}>
+          <ShieldCheck size={15} /> Roles &amp; Users
+        </button>
       </div>
 
       {adminTab === "forms" ? (
         <FormBuilder onConfigSaved={onConfigSaved} />
-      ) : (
+      ) : adminTab === "access" ? <RoleAccessManager /> : (
         <>
           <form className="master-data-create" onSubmit={(event) => void createValue(event)}>
             <label>
@@ -156,8 +163,16 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
           ) : filteredKeys.length === 0 ? (
             <p className="company-empty-state">No master data values match the filter.</p>
           ) : (
-            <div className="master-data-lists">
-              {filteredKeys.map((key) => {
+            <div className="master-data-browser">
+              <nav className="master-data-index" aria-label="Dropdown lists">
+                {filteredKeys.map((key) => (
+                  <button type="button" key={key} className={activeListKey === key ? "active" : ""} onClick={() => setActiveListKey(key)}>
+                    <strong>{key}</strong><small>{lists[key].filter((option) => option.is_active).length} active · {lists[key].length} total</small>
+                  </button>
+                ))}
+              </nav>
+              {activeListKey && lists[activeListKey] ? (() => {
+                const key = activeListKey;
                 const seen = new Set<string>();
                 const duplicateIds = new Set<string>();
                 for (const opt of lists[key]) {
@@ -166,18 +181,15 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
                   else seen.add(norm);
                 }
                 return (
-                  <details className="master-data-list" key={key} open>
-                    <summary>
-                      <strong>{key}</strong>
-                      <span>
+                  <section className="master-data-list" key={key}>
+                    <header className="master-data-list-heading"><div><h2>{key.replaceAll("_", " ")}</h2><p>Manage the labels recruiters see in this list.</p></div><span>
                         {duplicateIds.size > 0 && (
                           <span className="fb-flag warn" style={{ marginRight: 8 }}>
                             <AlertTriangle size={11} /> {duplicateIds.size} duplicate label{duplicateIds.size === 1 ? "" : "s"}
                           </span>
                         )}
                         {lists[key].filter((option) => option.is_active).length} active / {lists[key].length} total
-                      </span>
-                    </summary>
+                      </span></header>
                     <div className="master-data-options">
                       {lists[key]
                         .filter((option) => `${option.label} ${option.value}`.toLowerCase().includes(filter.toLowerCase()))
@@ -191,9 +203,9 @@ export function MasterDataManager({ onConfigSaved }: { onConfigSaved?: (moduleNa
                           />
                         ))}
                     </div>
-                  </details>
+                  </section>
                 );
-              })}
+              })() : <p className="company-empty-state">Choose a dropdown list to manage its values.</p>}
             </div>
           )}
         </>

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 
 function placementFromRow(row) {
@@ -63,6 +64,7 @@ export async function createPlacementFromOffer({ connection, offerId, submission
 export function createPlacementsRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Placements"));
 
   router.get("/", async (_req, res) => {
     const [rows] = await pool.execute(

@@ -18,6 +18,7 @@ import { createPlacementFromOffer, createPlacementsRouter } from "./routes/place
 import { createBenchRouter, createHotlistsRouter } from "./routes/bench-hotlists.js";
 import { createRecordsRouter } from "./routes/records.js";
 import { createUploadsRouter } from "./routes/uploads.js";
+import { createAccessRouter } from "./routes/access.js";
 
 async function startServer() {
   const auth = await createAuth(pool);
@@ -38,7 +39,7 @@ async function startServer() {
     return res.json({ status: "ok" });
   });
 
-  const requireSession = requireAuth(auth);
+  const requireSession = requireAuth(auth, pool);
   app.use("/api/ats/records", createRecordsRouter(pool, requireSession));
   app.use("/api/ats/requirements", createRequirementsRouter(pool, requireSession));
   app.use("/api/ats/submissions", createSubmissionsRouter(pool, requireSession));
@@ -53,6 +54,7 @@ async function startServer() {
   app.use("/api/ats/master-data", createMasterDataRouter(pool, requireSession));
   app.use("/api/ats/form-configs", createFormConfigsRouter(pool, requireSession));
   app.use("/api/ats/uploads", createUploadsRouter(pool, requireSession, uploadDirectory));
+  app.use("/api/ats/access", createAccessRouter(pool, requireSession));
 
   app.use((error, _req, res, next) => {
     if (res.headersSent) return next(error);

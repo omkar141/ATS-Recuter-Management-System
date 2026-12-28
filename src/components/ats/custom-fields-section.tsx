@@ -1,8 +1,12 @@
 "use client";
 
+import { useState } from "react";
+import { FileUp, X } from "lucide-react";
 import type { CustomFieldValues, FormConfig, FormFieldConfig, MasterDataOption } from "@/lib/ats-data";
 import { customFieldsFor, isFieldReadOnly } from "@/lib/form-config-utils";
 import { PillMultiSelect, SearchableMultiSelect, SearchableSelect, ToggleSwitch } from "@/components/ui/smart-controls";
+import { downloadDocument, uploadDocument } from "@/lib/ats-api";
+import type { RecordFile } from "@/lib/ats-data";
 
 function asText(value: unknown) {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
@@ -30,6 +34,8 @@ export function CustomFieldsSection({
   errors: Record<string, string>;
   onChange: (key: string, value: unknown) => void;
 }) {
+  const [uploading, setUploading] = useState<Record<string, boolean>>({});
+  const [uploadErrors, setUploadErrors] = useState<Record<string, string>>({});
   const fields = customFieldsFor(formConfig, userRole);
   if (fields.length === 0) return null;
 
@@ -63,6 +69,36 @@ export function CustomFieldsSection({
                       disabled={readOnly}
                       onChange={(next) => onChange(field.key, next)}
                     />
+                    {error && <small className="field-error" role="alert">{error}</small>}
+                  </div>
+                );
+              }
+
+              if (field.type === "file") {
+                const file = current && typeof current === "object" && "id" in current && "name" in current
+                  ? current as RecordFile
+                  : null;
+                return (
+                  <div className="company-form-field custom-file-field" key={field.key}>
+                    <span>{field.label}{field.required && <> <b>*</b></>}{readOnly && <small className="field-rule-badge">Read-only</small>}</span>
+                    {file ? (
+                      <div className="custom-file-attached"><strong>{file.name}</strong><small>{Math.max(1, Math.round(file.size / 1024))} KB</small>
+                        {!readOnly && <button type="button" className="text-button" onClick={() => onChange(field.key, null)} aria-label={`Remove ${field.label}`}><X size={14} /> Remove</button>}
+                      </div>
+                    ) : (
+                      <label className={`custom-file-picker ${readOnly ? "disabled" : ""}`}>
+                        <FileUp size={16} /><span>{uploading[field.key] ? "Uploading…" : field.placeholder || "Choose a PDF, DOC, DOCX, JPG, or PNG"}</span>
+                        <input type="file" disabled={readOnly || uploading[field.key]} accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png" onChange={(event) => {
+                          const selected = event.target.files?.[0];
+                          if (!selected) return;
+                          setUploading((currentState) => ({ ...currentState, [field.key]: true }));
+                          setUploadErrors((currentState) => ({ ...currentState, [field.key]: "" }));
+                          void uploadDocument(selected).then((uploaded) => onChange(field.key, uploaded)).catch((cause: unknown) => setUploadErrors((currentState) => ({ ...currentState, [field.key]: cause instanceof Error ? cause.message : "Could not upload this file." }))).finally(() => setUploading((currentState) => ({ ...currentState, [field.key]: false })));
+                        }} />
+                      </label>
+                    )}
+                    {field.helpText && <small className="company-help">{field.helpText}</small>}
+                    {uploadErrors[field.key] && <small className="field-error" role="alert">{uploadErrors[field.key]}</small>}
                     {error && <small className="field-error" role="alert">{error}</small>}
                   </div>
                 );
@@ -173,9 +209,18 @@ export function CustomFieldsView({
             <dd>
               {typeof val === "boolean"
                 ? (val ? "Yes" : "No")
-                : Array.isArray(val)
+                  : Array.isArray(val)
                   ? (val.join(", ") || "—")
-                  : String(val)}
+                    : typeof val === "object" && val !== null && "id" in val && "name" in val
+                      ? <button type="button" className="text-button" onClick={() => {
+                        const file = val as RecordFile;
+                        void downloadDocument(file.id).then((blob) => {
+                          const url = URL.createObjectURL(blob);
+                          const anchor = document.createElement("a");
+                          anchor.href = url; anchor.download = file.name; anchor.click(); URL.revokeObjectURL(url);
+                        });
+                      }}>{String((val as RecordFile).name)}</button>
+                      : String(val)}
             </dd>
           </div>
         ))}

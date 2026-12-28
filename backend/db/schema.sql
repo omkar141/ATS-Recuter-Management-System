@@ -658,3 +658,24 @@ CREATE TABLE IF NOT EXISTS ats_h1b_reveal_log (
   CONSTRAINT fk_ats_h1b_reveal_case FOREIGN KEY (case_id) REFERENCES ats_h1b_cases (record_id) ON DELETE CASCADE,
   INDEX idx_ats_h1b_reveal_case_time (case_id, revealed_at)
 );
+
+CREATE TABLE IF NOT EXISTS ats_access_roles (
+  role_key VARCHAR(48) NOT NULL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  description VARCHAR(500) NOT NULL DEFAULT '',
+  permissions JSON NOT NULL,
+  is_system BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_by VARCHAR(255) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+);
+
+CREATE TABLE IF NOT EXISTS ats_user_access_roles (
+  user_id VARCHAR(36) NOT NULL PRIMARY KEY,
+  role_key VARCHAR(48) NOT NULL,
+  assigned_by VARCHAR(255) NOT NULL,
+  assigned_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  CONSTRAINT fk_ats_user_access_role FOREIGN KEY (role_key) REFERENCES ats_access_roles (role_key)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  INDEX idx_ats_user_access_roles_role (role_key)
+);

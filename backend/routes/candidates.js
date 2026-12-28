@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Candidates";
@@ -329,6 +330,7 @@ function candidateDetail(data) {
 export function createCandidatesRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Candidates"));
 
   router.get("/:id", async (req, res) => {
     const candidate = await readCandidate(pool, req.params.id);

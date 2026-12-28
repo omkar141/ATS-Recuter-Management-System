@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import AtsWorkspace from "@/components/ats-workspace";
 import { AuthConfigurationNotice } from "@/components/auth/auth-shell";
@@ -8,7 +10,12 @@ import { demoLoginEnabled, getDemoUser } from "@/lib/demo-auth";
 
 export const instant = false;
 
-export default async function Home() {
+export default function Home() {
+  return <Suspense fallback={null}><HomeContent /></Suspense>;
+}
+
+async function HomeContent() {
+  await connection();
   const requestHeaders = await headers();
   let session: Awaited<ReturnType<typeof auth.api.getSession>> = null;
   let databaseUnavailable = false;

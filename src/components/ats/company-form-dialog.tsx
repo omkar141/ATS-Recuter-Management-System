@@ -91,13 +91,15 @@ function makeInitialData(record?: CompanyRecord): CompanyData {
   data.allowed_types = record?.allowed_types ?? [];
   data.visa_restrictions = record?.visa_restrictions ?? [];
   data.skills = record?.skills ?? [];
-  data.vms_fee_pct = record?.vms_fee_pct ?? "";
-  data.submission_limit = record?.submission_limit ?? "";
-  data.tier = record?.tier ?? "";
+  for (const key of ["vms_fee_pct", "submission_limit", "tier"] as const) {
+    const value: unknown = record?.[key];
+    data[key] = value === null || value === undefined || value === "" ? "" : Number(value);
+  }
   data.coi_expiry = record?.coi_expiry ?? "";
-  data.hotlist_opt_in = record?.hotlist_opt_in ?? false;
-  data.bg_check = record?.bg_check ?? false;
-  data.drug_test = record?.drug_test ?? false;
+  const booleanValue = (value: unknown) => value === true || value === 1 || value === "1";
+  data.hotlist_opt_in = booleanValue(record?.hotlist_opt_in);
+  data.bg_check = booleanValue(record?.bg_check);
+  data.drug_test = booleanValue(record?.drug_test);
   return data;
 }
 

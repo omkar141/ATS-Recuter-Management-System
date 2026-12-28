@@ -369,6 +369,36 @@ export function resetFormConfig(moduleName: string) {
   });
 }
 
+export type AccessRole = {
+  role_key: string;
+  name: string;
+  description: string;
+  permissions: Record<string, string[]>;
+  is_system: boolean;
+};
+
+export type AccessUser = {
+  id: string;
+  name: string;
+  email: string;
+  system_role: string;
+  role_key: string | null;
+  access_role: string | null;
+};
+
+export function getAccessRoles() { return request<AccessRole[]>("/access/roles"); }
+export function getAccessUsers() { return request<AccessUser[]>("/access/users"); }
+export function getMyAccess() { return request<{ roleKey: string | null; permissions: Record<string, string[]> | null }>("/access/me"); }
+export function createAccessRole(input: Pick<AccessRole, "role_key" | "name" | "description" | "permissions">) {
+  return request<AccessRole>("/access/roles", { method: "POST", body: JSON.stringify({ roleKey: input.role_key, name: input.name, description: input.description, permissions: input.permissions }) });
+}
+export function updateAccessRole(roleKey: string, input: Partial<Pick<AccessRole, "name" | "description" | "permissions">>) {
+  return request<{ ok: true }>(`/access/roles/${encodeURIComponent(roleKey)}`, { method: "PATCH", body: JSON.stringify(input) });
+}
+export function assignUserAccessRole(userId: string, roleKey: string | null) {
+  return request<void>(`/access/users/${encodeURIComponent(userId)}/role`, { method: "PUT", body: JSON.stringify({ roleKey }) });
+}
+
 export function deleteRecord(id: string) {
   return request<void>(`/records/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

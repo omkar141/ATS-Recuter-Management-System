@@ -57,6 +57,10 @@ function Field({ label, required, error, children }: { label: string; required?:
 function initialData(record?: CandidateRecord): CandidateData {
   const data: CandidateData = {};
   for (const key of dataKeys) data[key] = record?.[key] ?? "";
+  for (const key of ["total_exp", "us_exp", "relevant_exp", "rate_w2", "rate_c2c", "salary_fte", "current_rate", "notice_days"] as const) {
+    const value: unknown = record?.[key];
+    data[key] = value === null || value === undefined || value === "" ? "" : Number(value);
+  }
   data.resume_file = record?.resume_file ?? null;
   data.primary_skills = record?.primary_skills ?? [];
   data.secondary_skills = record?.secondary_skills ?? [];
@@ -66,14 +70,6 @@ function initialData(record?: CandidateRecord): CandidateData {
   data.tags = record?.tags ?? [];
   data.consent_given = record?.consent_given ?? false;
   data.do_not_contact = record?.do_not_contact ?? false;
-  data.total_exp = record?.total_exp ?? "";
-  data.us_exp = record?.us_exp ?? "";
-  data.relevant_exp = record?.relevant_exp ?? "";
-  data.rate_w2 = record?.rate_w2 ?? "";
-  data.rate_c2c = record?.rate_c2c ?? "";
-  data.salary_fte = record?.salary_fte ?? "";
-  data.current_rate = record?.current_rate ?? "";
-  data.notice_days = record?.notice_days ?? "";
   data.visa_expiry = record?.visa_expiry ?? "";
   data.available_on = record?.available_on ?? "";
   return data;

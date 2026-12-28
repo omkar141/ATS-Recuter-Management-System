@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const jsonFields = new Set(["interview_slots", "resume_file", "skill_matrix", "attachments", "rtr_file"]);
@@ -165,6 +166,7 @@ function toRecord(row) {
 export function createSubmissionsRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
+  router.use(requireModuleAccess("Submissions"));
 
   router.get("/lookups", async (_req, res) => {
     const [candidates] = await pool.execute(

@@ -36,6 +36,19 @@ async function migrate() {
       );
     }
   }
+  const standardPermissions = JSON.stringify({
+    "Clients & Vendors": ["view", "create", "edit"], Candidates: ["view", "create", "edit"],
+    Requirements: ["view", "create", "edit"], Submissions: ["view", "create", "edit"],
+    "Interviews & Offers": ["view", "create", "edit"], Bench: ["view", "create", "edit"],
+    Hotlists: ["view", "create", "edit"], Placements: ["view", "edit"],
+  });
+  await pool.execute(
+    "INSERT IGNORE INTO ats_access_roles (role_key, name, description, permissions, is_system, updated_by) VALUES (?, ?, ?, ?, TRUE, 'system')",
+    ["recruiter", "Recruiter", "Standard recruiting workflow access.", standardPermissions],
+  );
+  await pool.execute(
+    "INSERT IGNORE INTO ats_user_access_roles (user_id, role_key, assigned_by) SELECT id, 'recruiter', 'system' FROM `user` WHERE role <> 'admin'",
+  );
   await pool.end();
   console.log("ATS business tables and initial master data are ready.");
 }

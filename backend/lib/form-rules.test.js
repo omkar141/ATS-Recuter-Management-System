@@ -142,3 +142,28 @@ test("protects read-only and hidden fields from modification by non-admin users"
   assert.equal(adminResult.data.source, "Direct Sourcing");
   assert.equal(adminResult.customFields.cf_internal_score, 99);
 });
+
+test("accepts configured custom file uploads only when an uploaded document reference is saved", () => {
+  const configResult = validateFormConfigPayload("Candidates", {
+    fields: [
+      ...getDefaultFormConfig("Candidates").fields,
+      { key: "cf_portfolio_file", label: "Portfolio file", section: "Documents", type: "file", required: true },
+    ],
+  });
+  assert.equal(configResult.error, undefined);
+
+  const config = normalizeFormConfig("Candidates", { fields: configResult.fields });
+  const invalid = validateValuesAgainstFormConfig({
+    config,
+    data: {},
+    customFields: { cf_portfolio_file: "https://example.com/file.pdf" },
+    userRole: "user",
+    draft: true,
+  });
+  assert.match(invalid.errors["custom_fields.cf_portfolio_file"], /uploaded file/i);
+
+  const uploaded = { id: "upload-123", name: "portfolio.pdf", mimeType: "application/pdf", size: 12 };
+  const valid = validateValuesAgainstFormConfig({ config, data: {}, customFields: { cf_portfolio_file: uploaded }, userRole: "user", draft: true });
+  assert.deepEqual(valid.errors, {});
+  assert.deepEqual(valid.customFields.cf_portfolio_file, uploaded);
+});

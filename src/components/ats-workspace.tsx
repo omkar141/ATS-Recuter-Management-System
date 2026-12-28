@@ -29,7 +29,7 @@ import { WorkspaceSidebar, type WorkspaceUser } from "@/components/ats/workspace
 import { WorkspaceTopbar } from "@/components/ats/workspace-topbar";
 import { ANALYTICS_MODULES } from "@/lib/ats-analytics";
 import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type CustomFieldValues, type FormConfig, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
-import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
+import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getMyAccess, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
 
 const EMPTY_ACTIVITY: RecordActivity[] = [];
 
@@ -71,6 +71,7 @@ export default function AtsWorkspace({
   const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(!demoMode);
   const [analyticsError, setAnalyticsError] = useState("");
   const [formConfigs, setFormConfigs] = useState<Record<string, FormConfig>>({});
+  const [workspaceUser, setWorkspaceUser] = useState(() => user.role === "admin" ? user : { ...user, permissions: {} });
   const recordRequestId = useRef(0);
 
   function reloadFormConfigs() {
@@ -79,6 +80,11 @@ export default function AtsWorkspace({
       .then((configs) => setFormConfigs(configs))
       .catch(() => undefined);
   }
+
+  useEffect(() => {
+    if (demoMode) return;
+    getMyAccess().then(({ permissions }) => setWorkspaceUser((current) => ({ ...current, permissions }))).catch(() => undefined);
+  }, [demoMode]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -130,6 +136,10 @@ export default function AtsWorkspace({
 
   function navigate(section: SectionId) {
     if (section === "H1B" && user.role !== "admin") return;
+    if (workspaceUser.permissions && section !== "Dashboard" && section !== "My Work" && section !== "Reports") {
+      const actions = workspaceUser.permissions[section] ?? [];
+      if (!actions.includes("view") && !actions.includes("manage")) return;
+    }
     setActiveSection(section);
     setIsMobileNavOpen(false);
     setSearch("");
@@ -580,7 +590,7 @@ export default function AtsWorkspace({
   return <div className={`workspace ${darkMode ? "theme-dark" : ""}`}>
     <WorkspaceSidebar
       activeSection={activeSection}
-      user={user}
+      user={workspaceUser}
       isMobileNavOpen={isMobileNavOpen}
       onNavigate={navigate}
       onCloseMobileNav={() => setIsMobileNavOpen(false)}

@@ -1,7 +1,7 @@
 import { DEFAULT_FORM_CONFIGS, FORM_MODULES, getDefaultFormConfig } from "../db/form-defaults.js";
 
 const ALLOWED_TYPES = new Set([
-  "text", "textarea", "number", "date", "select", "multiselect", "toggle", "email", "url", "phone", "password",
+  "text", "textarea", "number", "date", "select", "multiselect", "toggle", "email", "url", "phone", "password", "file",
 ]);
 const ALLOWED_ROLES = new Set(["user", "admin"]);
 const NO_SPECIAL_CHARS_PATTERN = /^[A-Za-z0-9\s]+$/;
@@ -268,6 +268,11 @@ export function validateValuesAgainstFormConfig({ config, data, customFields, us
     }
 
     if (isEmpty(value)) continue;
+
+    if (!field.builtIn && field.type === "file" && (!isObject(value) || typeof value.id !== "string" || typeof value.name !== "string")) {
+      errors[errorKey] = `${field.label} must be an uploaded file.`;
+      continue;
+    }
 
     if (typeof value === "string") {
       const trimmed = value.trim();

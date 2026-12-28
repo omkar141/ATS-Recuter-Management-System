@@ -41,7 +41,8 @@ export type FormFieldType =
   | "email"
   | "url"
   | "phone"
-  | "password";
+  | "password"
+  | "file";
 
 export type FormFieldConfig = {
   key: string;
