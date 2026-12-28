@@ -63,7 +63,7 @@ test("rejects an outdated interview version without writing changes", async () =
     rollback: async () => {},
     release: () => {},
     execute: async (sql) => {
-      if (sql.startsWith("SELECT * FROM ats_interviews")) return [[{ version: 2 }], []];
+      if (sql.includes("FROM ats_interviews") && sql.includes("FOR UPDATE")) return [[{ version: 2, custom_fields: null }], []];
       writeCount += 1;
       return [{ affectedRows: 1 }, []];
     },

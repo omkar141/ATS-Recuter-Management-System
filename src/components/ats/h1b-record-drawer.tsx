@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { Eye, Pencil, X } from "lucide-react";
 import { revealH1B } from "@/lib/ats-api";
-import type { H1BRecord } from "@/lib/ats-data";
+import type { FormConfig, H1BRecord } from "@/lib/ats-data";
 import { StatusPill } from "@/components/ats/status-pill";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 const privateLabels = {
   date_of_birth: "Date of birth",
@@ -14,10 +15,12 @@ const privateLabels = {
 
 export function H1BRecordDrawer({
   record,
+  formConfig,
   onClose,
   onEdit,
 }: {
   record: H1BRecord;
+  formConfig?: FormConfig;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -68,6 +71,7 @@ export function H1BRecordDrawer({
         <div className="drawer-section"><h3>Case information</h3>{detailRows.map(([label, value]) => value !== null && value !== undefined && value !== "" && <div className="detail-row" key={label}><span>{label}</span><strong>{String(value)}</strong></div>)}</div>
         <div className="drawer-section"><h3>Document checklist</h3>{record.documents.map((item) => <div className="detail-row" key={item.id ?? item.type}><span>{item.type}</span><strong>{item.status}{item.expiry ? ` · expires ${item.expiry}` : ""}</strong></div>)}</div>
         <div className="drawer-section"><h3>Costs</h3>{record.costs.map((item) => <div className="detail-row" key={item.id ?? item.type}><span>{item.type}</span><strong>{item.amount.toFixed(2)}{item.paid_by ? ` · ${item.paid_by}` : ""}</strong></div>)}</div>
+        <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole="admin" />
       </div>
       <div className="drawer-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit case</button></div>
     </aside>

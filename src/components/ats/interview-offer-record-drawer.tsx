@@ -1,7 +1,8 @@
 "use client";
 
 import { ArrowRight, Pencil, X } from "lucide-react";
-import type { InterviewRecord, OfferRecord } from "@/lib/ats-data";
+import type { FormConfig, InterviewRecord, OfferRecord } from "@/lib/ats-data";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 function show(value: unknown) {
   if (value === null || value === undefined || value === "") return "—";
@@ -21,10 +22,12 @@ function show(value: unknown) {
 }
 
 export function InterviewOfferRecordDrawer({
-  record, kind, onClose, onEdit, onStartPlacement,
+  record, kind, formConfig, userRole = "user", onClose, onEdit, onStartPlacement,
 }: {
   record: InterviewRecord | OfferRecord;
   kind: "interview" | "offer";
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
   onStartPlacement?: () => void;
@@ -68,6 +71,7 @@ export function InterviewOfferRecordDrawer({
           const display = value && typeof value === "object" && "name" in value ? (value as { name: string }).name : show(value);
           return <div className="record-detail-row" key={key}><dt>{label}</dt><dd>{display}</dd></div>;
         })}</dl>
+        <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
         <p className="record-drawer-meta">Owner: {record.owner} · Updated: {record.updated}</p>
       </div>
     </aside>

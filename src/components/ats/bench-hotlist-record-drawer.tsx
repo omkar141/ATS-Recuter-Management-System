@@ -1,13 +1,16 @@
 "use client";
 
 import { Pencil, X } from "lucide-react";
-import type { BenchRecord, HotlistRecord } from "@/lib/ats-data";
+import type { BenchRecord, FormConfig, HotlistRecord } from "@/lib/ats-data";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 export function BenchHotlistRecordDrawer({
-  record, kind, onClose, onEdit,
+  record, kind, formConfig, userRole = "user", onClose, onEdit,
 }: {
   record: BenchRecord | HotlistRecord;
   kind: "bench" | "hotlist";
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -33,6 +36,7 @@ export function BenchHotlistRecordDrawer({
               : value == null || value === "" ? "—" : String(value);
           return <div className="record-detail-row" key={key}><dt>{label}</dt><dd>{display}</dd></div>;
         })}</dl>
+        <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
         <p className="record-drawer-meta">Owner: {record.owner} · Updated: {record.updated}</p>
       </div>
     </aside>

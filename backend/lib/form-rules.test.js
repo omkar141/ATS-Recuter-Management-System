@@ -1,0 +1,144 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getDefaultFormConfig } from "../db/form-defaults.js";
+import {
+  applyFieldPermissions,
+  normalizeFormConfig,
+  validateFormConfigPayload,
+  validateValuesAgainstFormConfig,
+} from "./form-rules.js";
+
+test("rejects duplicate dropdown options and invalid regex patterns in form config", () => {
+  const defaults = getDefaultFormConfig("Candidates");
+  const withDuplicate = [
+    ...defaults.fields,
+    {
+      key: "cf_source_detail",
+      label: "Source detail",
+      section: "Custom",
+      type: "select",
+      options: ["LinkedIn", "linkedin"],
+    },
+  ];
+  assert.match(validateFormConfigPayload("Candidates", { fields: withDuplicate }).error, /duplicate/i);
+
+  const withBadRegex = [
+    ...defaults.fields,
+    {
+      key: "cf_badge",
+      label: "Badge code",
+      section: "Custom",
+      type: "text",
+      pattern: "[unclosed",
+    },
+  ];
+  assert.match(validateFormConfigPayload("Candidates", { fields: withBadRegex }).error, /regular expression/i);
+});
+
+test("enforces mandatory, min/max length, special-character, and custom regex rules", () => {
+  const config = {
+    module: "Candidates",
+    version: 2,
+    fields: [
+      {
+        key: "first_name",
+        label: "Given name",
+        section: "Personal",
+        type: "text",
+        builtIn: true,
+        visible: true,
+        required: true,
+        allowSpecialChars: false,
+        minLength: 2,
+        maxLength: 20,
+        pattern: "",
+        patternMessage: "",
+        readOnlyRoles: [],
+        hiddenRoles: [],
+        order: 0,
+      },
+      {
+        key: "cf_badge_code",
+        label: "Badge code",
+        section: "Custom",
+        type: "text",
+        builtIn: false,
+        visible: true,
+        required: true,
+        allowSpecialChars: true,
+        minLength: null,
+        maxLength: null,
+        pattern: "^[A-Z]{2}-\\d{3}$",
+        patternMessage: "Use format AB-123.",
+        readOnlyRoles: [],
+        hiddenRoles: [],
+        order: 1,
+      },
+    ],
+  };
+
+  const invalid = validateValuesAgainstFormConfig({
+    config,
+    data: { first_name: "Ana!@#" },
+    customFields: { cf_badge_code: "bad" },
+    userRole: "user",
+    draft: false,
+  });
+  assert.match(invalid.errors.first_name, /special characters/i);
+  assert.equal(invalid.errors["custom_fields.cf_badge_code"], "Use format AB-123.");
+
+  const valid = validateValuesAgainstFormConfig({
+    config,
+    data: { first_name: "Priya Kapoor" },
+    customFields: { cf_badge_code: "AB-123" },
+    userRole: "user",
+    draft: false,
+  });
+  assert.deepEqual(valid.errors, {});
+  assert.equal(valid.customFields.cf_badge_code, "AB-123");
+});
+
+test("protects read-only and hidden fields from modification by non-admin users", () => {
+  const config = normalizeFormConfig("Candidates", {
+    version: 1,
+    fields: [
+      {
+        key: "source",
+        label: "Source",
+        builtIn: true,
+        readOnlyRoles: ["user"],
+        order: 0,
+      },
+      {
+        key: "cf_internal_score",
+        label: "Internal score",
+        type: "number",
+        builtIn: false,
+        hiddenRoles: ["user"],
+        order: 1,
+      },
+    ],
+  });
+
+  const protectedResult = applyFieldPermissions({
+    config,
+    data: { source: "Tampered" },
+    customFields: { cf_internal_score: 99 },
+    previousData: { source: "Referral" },
+    previousCustomFields: { cf_internal_score: 42 },
+    userRole: "user",
+  });
+  assert.equal(protectedResult.data.source, "Referral");
+  assert.equal(protectedResult.customFields.cf_internal_score, 42);
+
+  const adminResult = applyFieldPermissions({
+    config,
+    data: { source: "Direct Sourcing" },
+    customFields: { cf_internal_score: 99 },
+    previousData: { source: "Referral" },
+    previousCustomFields: { cf_internal_score: 42 },
+    userRole: "admin",
+  });
+  assert.equal(adminResult.data.source, "Direct Sourcing");
+  assert.equal(adminResult.customFields.cf_internal_score, 99);
+});

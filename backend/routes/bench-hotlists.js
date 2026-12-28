@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const benchStatuses = ["Available", "Marketing", "Interviewing", "Placed", "Inactive"];
 const hotlistStatuses = ["Draft", "Scheduled", "Completed", "Cancelled"];
@@ -80,7 +81,7 @@ export function validateHotlist(data, draft, now = new Date()) {
 
 async function readBench(connection, id) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.status, r.owner, r.updated_at AS updated,
+    `SELECT r.id, r.module, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated,
        b.candidate_id, b.bench_start_date, b.skills, b.work_auth, b.location, b.availability,
        b.marketer_id, b.status AS bench_status, b.notes, b.version, b.is_draft, b.updated_by,
        c.first_name, c.last_name
@@ -95,6 +96,7 @@ async function readBench(connection, id) {
   item.bench_start_date = isoDate(item.bench_start_date);
   item.updated = isoDateTime(item.updated);
   item.version = Number(item.version);
+  item.custom_fields = parseCustomFields(item.custom_fields);
   delete item.first_name;
   delete item.last_name;
   delete item.bench_status;
@@ -103,7 +105,7 @@ async function readBench(connection, id) {
 
 async function readHotlist(connection, id) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, h.title, h.description, h.criteria,
+    `SELECT r.id, r.module, r.name, r.detail, r.custom_fields, h.title, h.description, h.criteria,
        h.candidate_ids, h.status, h.scheduled_at, h.consent_confirmed, h.version,
        r.owner, r.updated_at AS updated, h.updated_by
      FROM ats_hotlists h JOIN ats_records r ON r.id = h.record_id WHERE h.record_id = ? LIMIT 1`,
@@ -116,6 +118,7 @@ async function readHotlist(connection, id) {
   item.updated = isoDateTime(item.updated);
   item.consent_confirmed = Boolean(item.consent_confirmed);
   item.version = Number(item.version);
+  item.custom_fields = parseCustomFields(item.custom_fields);
   return item;
 }
 
@@ -140,7 +143,11 @@ export function createBenchRouter(pool, requireSession) {
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Available";
-    const errors = validateBench(data, draft);
+    const formConfig = await loadFormConfig(pool, "Bench");
+    const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: req.session.user.role, draft });
+    const errors = { ...validateBench(data, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
@@ -168,6 +175,7 @@ export function createBenchRouter(pool, requireSession) {
           data.skills || null, data.work_auth || null, data.location || null, data.availability || null,
           data.marketer_id || null, draft ? "Available" : data.status, data.notes || null, draft, user.id],
       );
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: "Bench", action: "created", actorId: user.id, actorName: user.name,
         changes: { candidate_id: { from: null, to: data.candidate_id ?? null }, status: { from: null, to: draft ? "Draft" : data.status } },
@@ -184,10 +192,16 @@ export function createBenchRouter(pool, requireSession) {
     const errors = validateBench(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
+    const formConfig = await loadFormConfig(pool, "Bench");
     const result = await withTransaction(pool, async (connection) => {
-      const [rows] = await connection.execute("SELECT version, candidate_id, status FROM ats_bench_profiles WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      const [rows] = await connection.execute("SELECT b.version, b.status, b.candidate_id, r.custom_fields FROM ats_bench_profiles b JOIN ats_records r ON r.id = b.record_id WHERE b.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
       if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(rows[0].version)) return { conflict: true };
+      const previousCustom = parseCustomFields(rows[0].custom_fields);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: rows[0], previousCustomFields: previousCustom, userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceError: dynamicCheck.errors };
       const [candidates] = data.candidate_id ? await connection.execute(
         "SELECT c.record_id, r.name FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? AND c.is_draft = FALSE LIMIT 1",
         [data.candidate_id],
@@ -209,6 +223,7 @@ export function createBenchRouter(pool, requireSession) {
         "UPDATE ats_records SET name = ?, detail = ?, status = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
         [candidates[0]?.name ?? "Draft bench profile", data.skills ?? "", draft ? "Draft" : data.status, req.params.id],
       );
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: req.params.id, module: "Bench", action: "updated", actorId: user.id, actorName: user.name,
         changes: { candidate_id: { from: rows[0].candidate_id, to: data.candidate_id ?? null }, status: { from: rows[0].status, to: data.status } },
@@ -244,7 +259,11 @@ export function createHotlistsRouter(pool, requireSession) {
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Draft";
-    const errors = validateHotlist(data, draft);
+    const formConfig = await loadFormConfig(pool, "Hotlists");
+    const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: req.session.user.role, draft });
+    const errors = { ...validateHotlist(data, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
@@ -271,6 +290,7 @@ export function createHotlistsRouter(pool, requireSession) {
         [id, title, data.description || null, data.criteria || null, JSON.stringify(candidateIds), status,
           dbDateTime(data.scheduled_at), data.consent_confirmed === true, user.id],
       );
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: "Hotlists", action: "created", actorId: user.id, actorName: user.name,
         changes: { status: { from: null, to: status }, candidate_ids: { from: null, to: candidateIds } },
@@ -287,10 +307,16 @@ export function createHotlistsRouter(pool, requireSession) {
     const errors = validateHotlist(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
+    const formConfig = await loadFormConfig(pool, "Hotlists");
     const result = await withTransaction(pool, async (connection) => {
-      const [rows] = await connection.execute("SELECT version, status FROM ats_hotlists WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      const [rows] = await connection.execute("SELECT h.version, h.status, h.candidate_ids, r.custom_fields FROM ats_hotlists h JOIN ats_records r ON r.id = h.record_id WHERE h.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
       if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(rows[0].version)) return { conflict: true };
+      const previousCustom = parseCustomFields(rows[0].custom_fields);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: rows[0], previousCustomFields: previousCustom, userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceError: dynamicCheck.errors };
       const candidateIds = Array.isArray(data.candidate_ids) ? data.candidate_ids : [];
       const campaignOptInOnly = data.status === "Scheduled";
       const [candidates] = candidateIds.length ? await connection.execute(
@@ -311,9 +337,11 @@ export function createHotlistsRouter(pool, requireSession) {
         "UPDATE ats_records SET name = ?, detail = ?, status = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
         [title, `${candidateIds.length} consultant${candidateIds.length === 1 ? "" : "s"}`, status, req.params.id],
       );
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
+      const previousCandidateIds = typeof rows[0].candidate_ids === "string" ? JSON.parse(rows[0].candidate_ids) : rows[0].candidate_ids ?? [];
       await insertRecordActivity(connection, {
         recordId: req.params.id, module: "Hotlists", action: "updated", actorId: user.id, actorName: user.name,
-        changes: { status: { from: rows[0].status, to: status }, candidate_ids: { from: null, to: candidateIds } },
+        changes: { status: { from: rows[0].status, to: status }, candidate_ids: { from: previousCandidateIds, to: candidateIds } },
       });
       return { updated: true };
     });

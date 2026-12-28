@@ -39,21 +39,31 @@ export function createMasterDataRouter(pool, requireSession) {
       || typeof label !== "string" || !label.trim() || label.trim().length > 255) {
       return res.status(400).json({ message: "Enter a valid list key, value, and label." });
     }
+    const normalizedKey = key.trim().toLowerCase();
+    const normalizedValue = value.trim();
+    const normalizedLabel = label.trim();
+    const [existingRows] = await pool.execute(
+      "SELECT id FROM ats_master_data WHERE list_key = ? AND (LOWER(value) = LOWER(?) OR LOWER(label) = LOWER(?)) LIMIT 1",
+      [normalizedKey, normalizedValue, normalizedLabel],
+    );
+    if (existingRows.length > 0) {
+      return res.status(409).json({ message: "That value or label already exists in this dropdown list." });
+    }
     const [positionRows] = await pool.execute(
       "SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM ats_master_data WHERE list_key = ?",
-      [key],
+      [normalizedKey],
     );
     const id = randomUUID();
     try {
       await pool.execute(
         "INSERT INTO ats_master_data (id, list_key, value, label, position) VALUES (?, ?, ?, ?, ?)",
-        [id, key, value.trim(), label.trim(), positionRows[0].next_position],
+        [id, normalizedKey, normalizedValue, normalizedLabel, positionRows[0].next_position],
       );
     } catch (error) {
       if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "That value already exists in this list." });
       throw error;
     }
-    return res.status(201).json({ id, key, value: value.trim(), label: label.trim() });
+    return res.status(201).json({ id, key: normalizedKey, value: normalizedValue, label: normalizedLabel, is_active: true });
   });
 
   router.patch("/:id", async (req, res) => {
@@ -69,6 +79,18 @@ export function createMasterDataRouter(pool, requireSession) {
       }
       if (key === "is_active" && typeof value !== "boolean") {
         return res.status(400).json({ message: "Active state must be true or false." });
+      }
+    }
+    const labelEntry = entries.find(([key]) => key === "label");
+    if (labelEntry) {
+      const [current] = await pool.execute("SELECT list_key FROM ats_master_data WHERE id = ? LIMIT 1", [req.params.id]);
+      if (current.length === 0) return res.status(404).json({ message: "Master data value not found." });
+      const [duplicates] = await pool.execute(
+        "SELECT id FROM ats_master_data WHERE list_key = ? AND LOWER(label) = LOWER(?) AND id <> ? LIMIT 1",
+        [current[0].list_key, labelEntry[1].trim(), req.params.id],
+      );
+      if (duplicates.length > 0) {
+        return res.status(409).json({ message: "Another option in this list already uses that label." });
       }
     }
     const assignments = entries.map(([key]) => `\`${key}\` = ?`).join(", ");

@@ -3,6 +3,7 @@ import express from "express";
 import { decryptH1BPersonal, encryptH1BPersonal, maskH1BPersonal } from "../lib/h1b-crypto.js";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
+import { parseCustomFields, persistCustomFields, loadFormConfig, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const stages = ["Draft", "Lead", "Intake", "LCA", "Petition", "RFE", "Approved", "Joining", "Joined", "On Hold", "Denied", "Dropped", "Closed"];
 const lcaStatuses = ["Draft", "Filed", "Certified", "Denied"];
@@ -149,7 +150,7 @@ async function saveChildren(connection, caseId, documents, costs) {
 
 async function getCase(pool, id) {
   const [rows] = await pool.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.status, r.owner, r.updated_at AS updated, h.*
+    `SELECT r.id, r.module, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated, h.*
      FROM ats_records r JOIN ats_h1b_cases h ON h.record_id = r.id WHERE r.id = ? LIMIT 1`,
     [id],
   );
@@ -164,6 +165,7 @@ async function getCase(pool, id) {
   for (const row of costs) row.paid_date = isoDate(row.paid_date);
   record.documents = documents;
   record.costs = costs.map((row) => ({ ...row, amount: Number(row.amount) }));
+  record.custom_fields = parseCustomFields(record.custom_fields);
   delete record._encrypted_personal;
   return record;
 }
@@ -171,6 +173,13 @@ async function getCase(pool, id) {
 function requireAdmin(req, res, next) {
   if (req.session.user.role !== "admin") return res.status(403).json({ message: "H1B case access is restricted to administrators." });
   return next();
+}
+
+function normalizeH1BInput(data) {
+  for (const key of fields) {
+    if (data[key] === "") data[key] = null;
+  }
+  return data;
 }
 
 export function createH1BRouter(pool, requireSession) {
@@ -218,7 +227,10 @@ export function createH1BRouter(pool, requireSession) {
     const draft = req.body?.draft === true;
     data.owner_id ||= req.session.user.id;
     data.stage ||= draft ? "Draft" : "Lead";
-    const errors = validate(data, documents, costs, draft);
+    normalizeH1BInput(data);
+    const formConfig = await loadFormConfig(pool, "H1B");
+    const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role, draft });
+    const errors = { ...validate(data, documents, costs, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const encrypted = encryptH1BPersonal(Object.fromEntries(sensitiveFields.map((key) => [key, personal[key] ?? null])));
@@ -237,6 +249,7 @@ export function createH1BRouter(pool, requireSession) {
         [id, ...fields.map((key) => data[key] ?? null), JSON.stringify(encrypted), JSON.stringify(masked), draft, req.session.user.id],
       );
       await saveChildren(connection, id, documents, costs);
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: "H1B", action: "created", actorId: req.session.user.id, actorName: req.session.user.name,
         changes: { stage: { from: null, to: data.stage } },
@@ -254,7 +267,11 @@ export function createH1BRouter(pool, requireSession) {
     const costs = req.body?.costs ?? [];
     const draft = req.body?.draft === true;
     data.owner_id ||= req.session.user.id;
-    const errors = validate(data, documents, costs, draft);
+    data.stage ||= draft ? "Draft" : "Lead";
+    normalizeH1BInput(data);
+    const formConfig = await loadFormConfig(pool, "H1B");
+    const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role, draft });
+    const errors = { ...validate(data, documents, costs, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT * FROM ats_h1b_cases WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
@@ -279,6 +296,7 @@ export function createH1BRouter(pool, requireSession) {
         [data.legal_name || "H1B case (draft)", `${data.stage} · ${data.next_action ?? "No next action"}`, data.stage, req.params.id],
       );
       await saveChildren(connection, req.params.id, documents, costs);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: req.params.id, module: "H1B", action: "updated", actorId: req.session.user.id, actorName: req.session.user.name,
         changes: { stage: { from: rows[0].stage, to: data.stage } },

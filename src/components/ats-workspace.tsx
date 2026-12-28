@@ -28,8 +28,8 @@ import { RecordDrawer } from "@/components/ats/record-drawer";
 import { WorkspaceSidebar, type WorkspaceUser } from "@/components/ats/workspace-sidebar";
 import { WorkspaceTopbar } from "@/components/ats/workspace-topbar";
 import { ANALYTICS_MODULES } from "@/lib/ats-analytics";
-import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
-import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getH1B, getHotlist, getInterview, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
+import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type CustomFieldValues, type FormConfig, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
+import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
 
 const EMPTY_ACTIVITY: RecordActivity[] = [];
 
@@ -70,7 +70,22 @@ export default function AtsWorkspace({
   const [saveError, setSaveError] = useState("");
   const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(!demoMode);
   const [analyticsError, setAnalyticsError] = useState("");
+  const [formConfigs, setFormConfigs] = useState<Record<string, FormConfig>>({});
   const recordRequestId = useRef(0);
+
+  function reloadFormConfigs() {
+    if (demoMode) return;
+    getFormConfigs()
+      .then((configs) => setFormConfigs(configs))
+      .catch(() => undefined);
+  }
+
+  useEffect(() => {
+    if (demoMode) return;
+    getFormConfigs()
+      .then((configs) => setFormConfigs(configs))
+      .catch(() => undefined);
+  }, [demoMode]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -126,8 +141,24 @@ export default function AtsWorkspace({
     }
   }
 
+  function clearSelections() {
+    setSelectedRecord(null);
+    setSelectedCompany(null);
+    setSelectedCandidate(null);
+    setSelectedRequirement(null);
+    setSelectedSubmission(null);
+    setSelectedH1B(null);
+    setSelectedInterview(null);
+    setSelectedOffer(null);
+    setSelectedPlacement(null);
+    setSelectedBench(null);
+    setSelectedHotlist(null);
+  }
+
   function startCreate() {
     const targetSection = activeSection === "Dashboard" ? "Candidates" : activeSection;
+    if (targetSection === "My Work") return;
+    clearSelections();
     if (activeSection === "Dashboard") {
       setActiveSection(targetSection);
       loadRecords(targetSection);
@@ -169,6 +200,7 @@ export default function AtsWorkspace({
     repeats: CompanyRecord["repeats"];
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }, existing?: CompanyRecord) {
     const saved = existing
       ? await updateCompany(existing.id, {
@@ -177,12 +209,14 @@ export default function AtsWorkspace({
         data: input.data,
         repeats: input.repeats,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       })
       : await createCompany({
         entity_type: input.entity_type,
         data: input.data,
         repeats: input.repeats,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       });
     const section: SectionId = "Clients & Vendors";
     setRecords((current) => ({
@@ -270,6 +304,7 @@ export default function AtsWorkspace({
     repeats: CandidateRecord["repeats"];
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }, existing?: CandidateRecord) {
     const saved = existing
       ? await updateCandidate(existing.id, {
@@ -277,8 +312,9 @@ export default function AtsWorkspace({
         data: input.data,
         repeats: input.repeats,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       })
-      : await createCandidate({ data: input.data, repeats: input.repeats, draft: input.draft });
+      : await createCandidate({ data: input.data, repeats: input.repeats, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Candidates";
     setRecords((current) => ({
       ...current,
@@ -294,6 +330,7 @@ export default function AtsWorkspace({
     recruiters: RequirementRecord["recruiters"];
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }, existing?: RequirementRecord) {
     const saved = existing
       ? await updateRequirement(existing.id, {
@@ -301,11 +338,13 @@ export default function AtsWorkspace({
         data: input.data,
         recruiters: input.recruiters,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       })
       : await createRequirement({
         data: input.data,
         recruiters: input.recruiters,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       });
     const section: SectionId = "Requirements";
     setRecords((current) => ({
@@ -321,14 +360,16 @@ export default function AtsWorkspace({
     data: Record<string, unknown>;
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }, existing?: SubmissionRecord) {
     const saved = existing
       ? await updateSubmission(existing.id, {
         version: input.version ?? existing.version,
         data: input.data,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       })
-      : await createSubmission({ data: input.data, draft: input.draft });
+      : await createSubmission({ data: input.data, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Submissions";
     setRecords((current) => ({
       ...current,
@@ -345,6 +386,7 @@ export default function AtsWorkspace({
     costs: H1BRecord["costs"];
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }, existing?: H1BRecord) {
     const saved = existing
       ? await updateH1B(existing.id, {
@@ -353,8 +395,9 @@ export default function AtsWorkspace({
         documents: input.documents,
         costs: input.costs,
         draft: input.draft,
+        custom_fields: input.custom_fields,
       })
-      : await createH1B({ data: input.data, documents: input.documents, costs: input.costs, draft: input.draft });
+      : await createH1B({ data: input.data, documents: input.documents, costs: input.costs, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "H1B";
     setRecords((current) => ({
       ...current,
@@ -365,10 +408,10 @@ export default function AtsWorkspace({
     return saved;
   }
 
-  async function saveInterview(input: { data: Record<string, unknown>; draft: boolean; version?: number }, existing?: InterviewRecord) {
+  async function saveInterview(input: { data: Record<string, unknown>; draft: boolean; version?: number; custom_fields?: CustomFieldValues }, existing?: InterviewRecord) {
     const saved = existing
-      ? await updateInterview(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft })
-      : await createInterview({ data: input.data, draft: input.draft });
+      ? await updateInterview(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft, custom_fields: input.custom_fields })
+      : await createInterview({ data: input.data, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Interviews & Offers";
     setRecords((current) => ({
       ...current,
@@ -379,10 +422,10 @@ export default function AtsWorkspace({
     return saved;
   }
 
-  async function saveOffer(input: { data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean; version?: number }, existing?: OfferRecord) {
+  async function saveOffer(input: { data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean; version?: number; custom_fields?: CustomFieldValues }, existing?: OfferRecord) {
     const saved = existing
-      ? await updateOffer(existing.id, { version: input.version ?? existing.version, data: input.data, onboarding: input.onboarding, draft: input.draft })
-      : await createOffer({ data: input.data, onboarding: input.onboarding, draft: input.draft });
+      ? await updateOffer(existing.id, { version: input.version ?? existing.version, data: input.data, onboarding: input.onboarding, draft: input.draft, custom_fields: input.custom_fields })
+      : await createOffer({ data: input.data, onboarding: input.onboarding, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Interviews & Offers";
     setRecords((current) => ({
       ...current,
@@ -417,10 +460,10 @@ export default function AtsWorkspace({
     return saved;
   }
 
-  async function saveBench(input: { data: Record<string, unknown>; draft: boolean; version?: number }, existing?: BenchRecord) {
+  async function saveBench(input: { data: Record<string, unknown>; draft: boolean; version?: number; custom_fields?: CustomFieldValues }, existing?: BenchRecord) {
     const saved = existing
-      ? await updateBench(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft })
-      : await createBench({ data: input.data, draft: input.draft });
+      ? await updateBench(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft, custom_fields: input.custom_fields })
+      : await createBench({ data: input.data, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Bench";
     setRecords((current) => ({ ...current, [section]: existing
       ? (current[section] ?? []).map((row) => row.id === saved.id ? saved : row)
@@ -428,10 +471,10 @@ export default function AtsWorkspace({
     return saved;
   }
 
-  async function saveHotlist(input: { data: Record<string, unknown>; draft: boolean; version?: number }, existing?: HotlistRecord) {
+  async function saveHotlist(input: { data: Record<string, unknown>; draft: boolean; version?: number; custom_fields?: CustomFieldValues }, existing?: HotlistRecord) {
     const saved = existing
-      ? await updateHotlist(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft })
-      : await createHotlist({ data: input.data, draft: input.draft });
+      ? await updateHotlist(existing.id, { version: input.version ?? existing.version, data: input.data, draft: input.draft, custom_fields: input.custom_fields })
+      : await createHotlist({ data: input.data, draft: input.draft, custom_fields: input.custom_fields });
     const section: SectionId = "Hotlists";
     setRecords((current) => ({ ...current, [section]: existing
       ? (current[section] ?? []).map((row) => row.id === saved.id ? saved : row)
@@ -550,7 +593,6 @@ export default function AtsWorkspace({
         search={search}
         darkMode={darkMode}
         onSearchChange={setSearch}
-        onCreate={startCreate}
         onToggleTheme={() => setDarkMode((current) => !current)}
         onOpenMobileNav={() => setIsMobileNavOpen(true)}
       />
@@ -567,7 +609,7 @@ export default function AtsWorkspace({
               onOpenRecord={(section, row) => { navigate(section); void openRecord(row, section); }}
             />
             : activeSection === "Admin" && user.role === "admin"
-            ? <MasterDataManager />
+            ? <MasterDataManager onConfigSaved={() => reloadFormConfigs()} />
             : <ModulePage key={activeSection} section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} onClearSearch={() => setSearch("")} />}
         <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Workspace records are stored in MySQL"}</span><span>Recruiting workspace</span></footer>
       </div>
@@ -576,6 +618,8 @@ export default function AtsWorkspace({
     {isCompanyFormOpen && !demoMode && <CompanyFormDialog
       initialRecord={selectedCompany ?? undefined}
       userName={user.name}
+      userRole={user.role}
+      formConfig={formConfigs["Clients & Vendors"]}
       onCancel={() => setIsCompanyFormOpen(false)}
       onSave={(input) => saveCompany(input, selectedCompany ?? undefined)}
       onSaved={(record) => { setIsCompanyFormOpen(false); setSelectedCompany(record); }}
@@ -583,6 +627,8 @@ export default function AtsWorkspace({
     {isCandidateFormOpen && !demoMode && <CandidateFormDialog
       initialRecord={selectedCandidate ?? undefined}
       userName={user.name}
+      userRole={user.role}
+      formConfig={formConfigs["Candidates"]}
       onCancel={() => setIsCandidateFormOpen(false)}
       onSave={(input) => saveCandidate(input, selectedCandidate ?? undefined)}
       onSaved={(record) => { setIsCandidateFormOpen(false); setSelectedCandidate(record); }}
@@ -590,12 +636,15 @@ export default function AtsWorkspace({
     {isRequirementFormOpen && !demoMode && <RequirementFormDialog
       initialRecord={selectedRequirement ?? undefined}
       user={user}
+      formConfig={formConfigs["Requirements"]}
       onCancel={() => setIsRequirementFormOpen(false)}
       onSave={(input) => saveRequirement(input, selectedRequirement ?? undefined)}
       onSaved={(record) => { setIsRequirementFormOpen(false); setSelectedRequirement(record); }}
     />}
     {isSubmissionFormOpen && !demoMode && <SubmissionFormDialog
       initialRecord={selectedSubmission ?? undefined}
+      userRole={user.role}
+      formConfig={formConfigs["Submissions"]}
       onCancel={() => setIsSubmissionFormOpen(false)}
       onSave={(input) => saveSubmission(input, selectedSubmission ?? undefined)}
       onSaved={(record) => { setIsSubmissionFormOpen(false); setSelectedSubmission(record); }}
@@ -603,6 +652,7 @@ export default function AtsWorkspace({
     {isH1BFormOpen && !demoMode && user.role === "admin" && <H1BFormDialog
       initialRecord={selectedH1B ?? undefined}
       userId={user.id ?? ""}
+      formConfig={formConfigs["H1B"]}
       onCancel={() => setIsH1BFormOpen(false)}
       onSave={(input) => saveH1B(input, selectedH1B ?? undefined)}
       onSaved={(record) => { setIsH1BFormOpen(false); setSelectedH1B(record); }}
@@ -610,6 +660,9 @@ export default function AtsWorkspace({
     {isWorkflowFormOpen && !demoMode && <InterviewOfferFormDialog
       initialInterview={selectedInterview ?? undefined}
       initialOffer={selectedOffer ?? undefined}
+      userRole={user.role}
+      interviewFormConfig={formConfigs["Interviews"]}
+      offerFormConfig={formConfigs["Offers"]}
       onCancel={() => setIsWorkflowFormOpen(false)}
       onSaveInterview={(input) => saveInterview(input, selectedInterview ?? undefined)}
       onSaveOffer={(input) => saveOffer(input, selectedOffer ?? undefined)}
@@ -619,6 +672,10 @@ export default function AtsWorkspace({
     {isBenchHotlistFormOpen && !demoMode && <BenchHotlistFormDialog
       initialBench={selectedBench ?? undefined}
       initialHotlist={selectedHotlist ?? undefined}
+      defaultKind={activeSection === "Hotlists" ? "hotlist" : "bench"}
+      userRole={user.role}
+      benchFormConfig={formConfigs["Bench"]}
+      hotlistFormConfig={formConfigs["Hotlists"]}
       onCancel={() => setIsBenchHotlistFormOpen(false)}
       onSaveBench={(input) => saveBench(input, selectedBench ?? undefined)}
       onSaveHotlist={(input) => saveHotlist(input, selectedHotlist ?? undefined)}
@@ -627,38 +684,51 @@ export default function AtsWorkspace({
     />}
     {selectedCompany && !isCompanyFormOpen && <CompanyRecordDrawer
       record={selectedCompany}
+      formConfig={formConfigs["Clients & Vendors"]}
+      userRole={user.role}
       onClose={() => setSelectedCompany(null)}
       onEdit={() => setIsCompanyFormOpen(true)}
     />}
     {selectedCandidate && !isCandidateFormOpen && <CandidateRecordDrawer
       record={selectedCandidate}
+      formConfig={formConfigs["Candidates"]}
+      userRole={user.role}
       onClose={() => setSelectedCandidate(null)}
       onEdit={() => setIsCandidateFormOpen(true)}
     />}
     {selectedRequirement && !isRequirementFormOpen && <RequirementRecordDrawer
       record={selectedRequirement}
+      formConfig={formConfigs["Requirements"]}
+      userRole={user.role}
       onClose={() => setSelectedRequirement(null)}
       onEdit={() => setIsRequirementFormOpen(true)}
     />}
     {selectedSubmission && !isSubmissionFormOpen && <SubmissionRecordDrawer
       record={selectedSubmission}
+      formConfig={formConfigs["Submissions"]}
+      userRole={user.role}
       onClose={() => setSelectedSubmission(null)}
       onEdit={() => setIsSubmissionFormOpen(true)}
     />}
     {selectedH1B && !isH1BFormOpen && user.role === "admin" && <H1BRecordDrawer
       record={selectedH1B}
+      formConfig={formConfigs["H1B"]}
       onClose={() => setSelectedH1B(null)}
       onEdit={() => setIsH1BFormOpen(true)}
     />}
     {selectedInterview && !isWorkflowFormOpen && <InterviewOfferRecordDrawer
       record={selectedInterview}
       kind="interview"
+      formConfig={formConfigs["Interviews"]}
+      userRole={user.role}
       onClose={() => setSelectedInterview(null)}
       onEdit={() => setIsWorkflowFormOpen(true)}
     />}
     {selectedOffer && !isWorkflowFormOpen && <InterviewOfferRecordDrawer
       record={selectedOffer}
       kind="offer"
+      formConfig={formConfigs["Offers"]}
+      userRole={user.role}
       onClose={() => setSelectedOffer(null)}
       onEdit={() => setIsWorkflowFormOpen(true)}
       onStartPlacement={() => void startPlacement(selectedOffer)}
@@ -671,12 +741,16 @@ export default function AtsWorkspace({
     {selectedBench && !isBenchHotlistFormOpen && <BenchHotlistRecordDrawer
       record={selectedBench}
       kind="bench"
+      formConfig={formConfigs["Bench"]}
+      userRole={user.role}
       onClose={() => setSelectedBench(null)}
       onEdit={() => setIsBenchHotlistFormOpen(true)}
     />}
     {selectedHotlist && !isBenchHotlistFormOpen && <BenchHotlistRecordDrawer
       record={selectedHotlist}
       kind="hotlist"
+      formConfig={formConfigs["Hotlists"]}
+      userRole={user.role}
       onClose={() => setSelectedHotlist(null)}
       onEdit={() => setIsBenchHotlistFormOpen(true)}
     />}

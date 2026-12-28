@@ -1,15 +1,20 @@
 "use client";
 
 import { Pencil, X } from "lucide-react";
-import type { SubmissionRecord } from "@/lib/ats-data";
+import type { FormConfig, SubmissionRecord } from "@/lib/ats-data";
 import { StatusPill } from "@/components/ats/status-pill";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 export function SubmissionRecordDrawer({
   record,
+  formConfig,
+  userRole = "user",
   onClose,
   onEdit,
 }: {
   record: SubmissionRecord;
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -41,6 +46,7 @@ export function SubmissionRecordDrawer({
           {record.screening_notes && <div className="detail-row"><span>Screening notes</span><strong>{record.screening_notes}</strong></div>}
           {record.resume_file && <div className="detail-row"><span>Resume</span><strong>{record.resume_file.name}</strong></div>}
         </div>
+        <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
       </div>
       <div className="drawer-actions"><button className="secondary-button" onClick={onClose}>Close</button><button className="primary-button" onClick={onEdit}><Pencil size={15} />Edit submission</button></div>
     </aside>

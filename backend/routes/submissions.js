@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const jsonFields = new Set(["interview_slots", "resume_file", "skill_matrix", "attachments", "rtr_file"]);
 const textLimits = {
@@ -112,7 +113,9 @@ async function validateReferences(connection, data) {
     );
     if (!rows.length) errors.requirement_id = "Choose an active saved requirement.";
   }
-  if (data.client_contact_id) {
+  if (data.client_contact_id && !data.requirement_id) {
+    errors.client_contact_id = "Select a requirement before choosing a client contact.";
+  } else if (data.client_contact_id) {
     const [rows] = await connection.execute(
       `SELECT c.id FROM ats_company_contacts c
        JOIN ats_requirements q ON q.client_id = c.company_id
@@ -152,6 +155,7 @@ function toRecord(row) {
   row.pay_rate = row.pay_rate == null ? null : Number(row.pay_rate);
   row.version = Number(row.version);
   row.is_draft = Boolean(row.is_draft);
+  row.custom_fields = parseCustomFields(row.custom_fields);
   if (row.candidate_name || row.requirement_name) {
     row.name = `${row.candidate_name ?? "Draft candidate"} — ${row.requirement_name ?? "Draft requirement"}`;
   }
@@ -182,7 +186,7 @@ export function createSubmissionsRouter(pool, requireSession) {
 
   router.get("/:id", async (req, res) => {
     const [rows] = await pool.execute(
-      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.updated_at AS updated, s.*,
+      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated, s.*,
        candidate.name AS candidate_name, requirement.name AS requirement_name
        FROM ats_records r JOIN ats_submissions s ON s.record_id = r.id
        LEFT JOIN ats_records candidate ON candidate.id = s.candidate_id
@@ -204,7 +208,22 @@ export function createSubmissionsRouter(pool, requireSession) {
     }
     data.approved_by = data.stage === "Approved" ? req.session.user.id : null;
     if (data.stage === "Submitted") data.submitted_at = new Date().toISOString();
-    const errors = validateSubmission(data, draft);
+    const formConfig = await loadFormConfig(pool, "Submissions");
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data,
+      customFields: req.body?.custom_fields,
+      userRole: req.session.user.role,
+    });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
+    const errors = { ...validateSubmission(data, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
     const id = randomUUID();
@@ -231,6 +250,7 @@ export function createSubmissionsRouter(pool, requireSession) {
          VALUES (${["? ", ...columns.map(() => "?"), "1", "?", "?"].join(", ")})`,
         [id, ...values, draft, user.id],
       );
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: "Submissions", action: "created", actorId: user.id, actorName: user.name,
         changes: { stage: { from: null, to: status } },
@@ -239,7 +259,7 @@ export function createSubmissionsRouter(pool, requireSession) {
     });
     if (created.referenceErrors) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: created.referenceErrors });
     const [rows] = await pool.execute(
-      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.updated_at AS updated, s.*,
+      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated, s.*,
        candidate.name AS candidate_name, requirement.name AS requirement_name
        FROM ats_records r JOIN ats_submissions s ON s.record_id = r.id
        LEFT JOIN ats_records candidate ON candidate.id = s.candidate_id
@@ -262,10 +282,29 @@ export function createSubmissionsRouter(pool, requireSession) {
     const errors = validateSubmission(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
+    const formConfig = await loadFormConfig(pool, "Submissions");
     const result = await withTransaction(pool, async (connection) => {
-      const [rows] = await connection.execute("SELECT * FROM ats_submissions WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      const [rows] = await connection.execute("SELECT s.*, r.custom_fields FROM ats_submissions s JOIN ats_records r ON r.id = s.record_id WHERE s.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
       if (Number(req.body?.version) !== Number(rows[0].version)) return { conflict: true };
+      const previousCustom = parseCustomFields(rows[0].custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data,
+        customFields: req.body?.custom_fields,
+        previousData: rows[0],
+        previousCustomFields: previousCustom,
+        userRole: user.role,
+      });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data,
+        customFields: permitted.customFields,
+        userRole: user.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceErrors: dynamicCheck.errors };
       data.submitted_at = data.stage === "Submitted" && rows[0].stage !== "Submitted"
         ? new Date().toISOString()
         : rows[0].submitted_at;
@@ -280,6 +319,7 @@ export function createSubmissionsRouter(pool, requireSession) {
         "UPDATE ats_records SET status = ?, detail = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
         [status, `${data.engagement_type ?? ""} · ${data.location ?? ""}`.trim(), req.params.id],
       );
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: req.params.id, module: "Submissions", action: "updated", actorId: user.id, actorName: user.name,
         changes: { stage: { from: rows[0].stage, to: status } },
@@ -290,7 +330,7 @@ export function createSubmissionsRouter(pool, requireSession) {
     if (result.conflict) return res.status(409).json({ message: "This submission changed since it was opened. Reload it before saving." });
     if (result.referenceErrors) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: result.referenceErrors });
     const [rows] = await pool.execute(
-      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.updated_at AS updated, s.*,
+      `SELECT r.id, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated, s.*,
        candidate.name AS candidate_name, requirement.name AS requirement_name
        FROM ats_records r JOIN ats_submissions s ON s.record_id = r.id
        LEFT JOIN ats_records candidate ON candidate.id = s.candidate_id

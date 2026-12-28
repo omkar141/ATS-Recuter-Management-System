@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Interviews & Offers";
 const fields = [
@@ -203,7 +204,7 @@ function parseJson(value) {
 
 async function readOffer(connection, id) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.status AS record_status, r.owner, r.updated_at AS updated,
+    `SELECT r.id, r.module, r.name, r.detail, r.status AS record_status, r.owner, r.custom_fields, r.updated_at AS updated,
       o.*, s.name AS submission_name, COALESCE(u.name, o.updated_by) AS updated_by
      FROM ats_records r JOIN ats_offers o ON o.record_id = r.id
      LEFT JOIN ats_records s ON s.id = o.submission_id
@@ -225,6 +226,7 @@ async function readOffer(connection, id) {
   }));
   record.version = Number(record.version);
   record.is_draft = Boolean(record.is_draft);
+  record.custom_fields = parseCustomFields(record.custom_fields);
   return record;
 }
 
@@ -290,7 +292,22 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Draft";
-    const errors = validateOffer(data, draft);
+    const formConfig = await loadFormConfig(pool, "Offers");
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data,
+      customFields: req.body?.custom_fields,
+      userRole: req.session.user.role,
+    });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
+    const errors = { ...validateOffer(data, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
@@ -298,6 +315,7 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       await insertOffer(connection, id, data, draft, user);
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: moduleName, action: "created", actorId: user.id, actorName: user.name,
         changes: Object.fromEntries(fields.map((key) => [key, { from: null, to: data[key] ?? null }])),
@@ -315,11 +333,30 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
     const errors = validateOffer(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
+    const formConfig = await loadFormConfig(pool, "Offers");
     const result = await withTransaction(pool, async (connection) => {
-      const [rows] = await connection.execute("SELECT * FROM ats_offers WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      const [rows] = await connection.execute("SELECT o.*, r.custom_fields FROM ats_offers o JOIN ats_records r ON r.id = o.record_id WHERE o.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
       const existing = rows[0];
       if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(existing.version)) return { conflict: true };
+      const previousCustom = parseCustomFields(existing.custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data,
+        customFields: req.body?.custom_fields,
+        previousData: existing,
+        previousCustomFields: previousCustom,
+        userRole: user.role,
+      });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data,
+        customFields: permitted.customFields,
+        userRole: user.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceErrors: dynamicCheck.errors };
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       const changes = {};
@@ -333,6 +370,7 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
         [...fields.map((key) => dbValue(key, data[key])), draft, user.id, req.params.id],
       );
       await saveOnboarding(connection, req.params.id, data.onboarding);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await connection.execute(
         "UPDATE ats_records SET name = ?, detail = ?, status = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
         ["Offer", `${data.engagement_type ?? "Offer"} · ${data.work_location ?? ""}`.trim(), draft ? "Draft" : data.status, req.params.id],

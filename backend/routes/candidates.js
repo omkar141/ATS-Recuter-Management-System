@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Candidates";
 const candidateFields = [
@@ -94,12 +95,12 @@ function validateCandidate(data, sourceRepeats, draft) {
     if (data[key] !== undefined && data[key] !== null && (typeof data[key] !== "number" || data[key] < 0 || data[key] > 50)) {
       errors[key] = "Experience must be between 0 and 50 years.";
     }
-    for (const key of ["primary_skills", "secondary_skills"]) {
-      if (Array.isArray(data[key]) && data[key].some((skill) => !isObject(skill)
-        || typeof skill.name !== "string" || !skill.name.trim()
-        || typeof skill.years !== "number" || skill.years < 0 || skill.years > 50)) {
-        errors[key] = "Each skill needs a name and years of experience from 0 to 50.";
-      }
+  }
+  for (const key of ["primary_skills", "secondary_skills"]) {
+    if (Array.isArray(data[key]) && data[key].some((skill) => !isObject(skill)
+      || typeof skill.name !== "string" || !skill.name.trim()
+      || typeof skill.years !== "number" || skill.years < 0 || skill.years > 50)) {
+      errors[key] = "Each skill needs a name and years of experience from 0 to 50.";
     }
   }
   for (const key of ["rate_w2", "rate_c2c", "salary_fte", "current_rate"]) {
@@ -293,7 +294,7 @@ async function saveRepeats(connection, candidateId, repeats) {
 
 async function readCandidate(connection, candidateId) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.email, r.status, r.owner, r.updated_at AS updated,
+    `SELECT r.id, r.module, r.name, r.detail, r.email, r.status, r.owner, r.custom_fields, r.updated_at AS updated,
       r.created_at, COALESCE(creator.name, r.created_by) AS created_by,
       c.first_name, c.middle_name, c.last_name, c.alt_email, c.phone, c.alt_phone, c.linkedin_url,
       c.address, c.city, c.state, c.zip, c.country, c.relocation, c.preferred_locations, c.work_mode_pref,
@@ -316,6 +317,7 @@ async function readCandidate(connection, candidateId) {
   }
   record.consent_given = record.consent_given === null ? null : Boolean(record.consent_given);
   record.do_not_contact = Boolean(record.do_not_contact);
+  record.custom_fields = parseCustomFields(record.custom_fields);
   record.repeats = await readRepeats(connection, candidateId);
   return record;
 }
@@ -338,8 +340,24 @@ export function createCandidatesRouter(pool, requireSession) {
     const body = req.body ?? {};
     const data = isObject(body.data) ? { ...body.data } : {};
     const draft = body.draft === true;
-    const { errors, repeats } = validateCandidate(data, body.repeats, draft);
-    if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
+    const formConfig = await loadFormConfig(pool, moduleName);
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data,
+      customFields: body.custom_fields,
+      userRole: req.session.user.role,
+    });
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data: permitted.data,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
+    const { errors, repeats } = validateCandidate(permitted.data, body.repeats, draft);
+    Object.assign(data, permitted.data);
+    const mergedErrors = { ...errors, ...dynamicCheck.errors };
+    if (Object.keys(mergedErrors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: mergedErrors });
 
     const sessionUser = req.session.user;
     const candidateId = randomUUID();
@@ -367,6 +385,7 @@ export function createCandidatesRouter(pool, requireSession) {
         insertValues,
       );
       await saveRepeats(connection, candidateId, repeats);
+      await persistCustomFields(connection, candidateId, dynamicCheck.customFields);
       await insertRecordActivity(connection, { recordId: candidateId, module: moduleName, action: "created", actorId: sessionUser.id, actorName: sessionUser.name, changes: activityChanges });
       return { created: true };
     });
@@ -381,28 +400,47 @@ export function createCandidatesRouter(pool, requireSession) {
     const { errors, repeats } = validateCandidate(data, body.repeats, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const sessionUser = req.session.user;
+    const formConfig = await loadFormConfig(pool, moduleName);
     const saved = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
-        "SELECT c.*, r.email FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? LIMIT 1 FOR UPDATE",
+        "SELECT c.*, r.email, r.custom_fields FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? LIMIT 1 FOR UPDATE",
         [req.params.id],
       );
       if (!rows.length) return { missing: true };
       const existing = rows[0];
       if (Number(body.version) !== existing.version) return { conflict: true };
+      const previousCustom = parseCustomFields(existing.custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data,
+        customFields: body.custom_fields,
+        previousData: existing,
+        previousCustomFields: previousCustom,
+        userRole: sessionUser.role,
+      });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data,
+        customFields: permitted.customFields,
+        userRole: sessionUser.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceErrors: dynamicCheck.errors };
       const referenceErrors = await validateLookups(connection, data, repeats, req.params.id, false);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       const existingRepeats = await readRepeats(connection, req.params.id);
       const columns = candidateFields.filter((key) => key !== "owner_id" && data[key] !== undefined);
       const changes = {};
+      if ((existing.email ?? null) !== (data.email ?? null)) {
+        changes.email = { from: existing.email ?? null, to: data.email ?? null };
+      }
       for (const key of columns) {
         let previous = existing[key] ?? null;
         let next = data[key] ?? null;
         if (jsonFields.has(key)) {
           if (typeof previous === "string") previous = JSON.parse(previous);
           if (typeof next === "string") next = JSON.parse(next);
-        }
-        if ((existing.email ?? null) !== (data.email ?? null)) {
-          changes.email = { from: existing.email ?? null, to: data.email ?? null };
         }
         const previousValue = key === "resume_file" ? previous?.name ?? null : previous;
         const nextValue = key === "resume_file" ? next?.name ?? null : next;
@@ -425,6 +463,7 @@ export function createCandidatesRouter(pool, requireSession) {
         [normalizeCandidateName(data) || "Draft candidate", candidateDetail(data), data.email || null, data.availability || "Draft", req.params.id],
       );
       await saveRepeats(connection, req.params.id, repeats);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       if (Object.keys(changes).length) {
         await insertRecordActivity(connection, { recordId: req.params.id, module: moduleName, action: "updated", actorId: sessionUser.id, actorName: sessionUser.name, changes });
       }

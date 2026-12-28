@@ -14,9 +14,14 @@ import type {
   CompanyEntityType,
   CompanyRecord,
   CompanyRepeatRow,
+  CustomFieldValues,
+  FormConfig,
   MasterDataOption,
   RecordFile,
 } from "@/lib/ats-data";
+import { fieldLabel, fieldRule, isFieldHidden, isFieldReadOnly, isFieldRequired } from "@/lib/form-config-utils";
+import { PillMultiSelect, SearchableMultiSelect, SearchableSelect, ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type CompanyData = Record<string, unknown>;
 type RepeatSection = keyof CompanyRecord["repeats"];
@@ -99,12 +104,16 @@ function makeInitialData(record?: CompanyRecord): CompanyData {
 export function CompanyFormDialog({
   initialRecord,
   userName,
+  userRole = "user",
+  formConfig,
   onCancel,
   onSave,
   onSaved,
 }: {
   initialRecord?: CompanyRecord;
   userName: string;
+  userRole?: string;
+  formConfig?: FormConfig;
   onCancel: () => void;
   onSave: (input: {
     entity_type: CompanyEntityType;
@@ -112,11 +121,13 @@ export function CompanyFormDialog({
     repeats: CompanyRecord["repeats"];
     draft: boolean;
     version?: number;
+    custom_fields?: CustomFieldValues;
   }) => Promise<CompanyRecord>;
   onSaved: (record: CompanyRecord) => void;
 }) {
   const [entityType, setEntityType] = useState<CompanyEntityType>(initialRecord?.entity_type ?? "client");
   const [data, setData] = useState<CompanyData>(() => makeInitialData(initialRecord));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(initialRecord?.custom_fields ?? {}) }));
   const [repeats, setRepeats] = useState<CompanyRecord["repeats"]>(() => ({
     locations: initialRecord?.repeats.locations ?? [],
     contacts: initialRecord?.repeats.contacts ?? [],
@@ -209,18 +220,23 @@ export function CompanyFormDialog({
   }
 
   function renderSelectInput(field: string, label: string, required = false) {
-    const list = masterData[listKeys[field]] ?? [];
-    const listId = `company-options-${field}`;
-    return <Field key={field} label={label} required={required} error={fieldErrors[field]}>
-      <input
-        ref={(element) => { fieldRefs.current[field] = element; }}
-        list={listId}
-        value={textValue(data[field])}
-        required={required}
-        onChange={(event) => setValue(field, event.target.value)}
-        aria-invalid={Boolean(fieldErrors[field])}
-      />
-      <datalist id={listId}>{list.map((option) => <option key={option.id} value={option.value}>{option.label}</option>)}</datalist>
+    const rule = fieldRule(formConfig, field);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, required);
+    const list = (masterData[listKeys[field]] ?? []).map((option) => ({ value: option.value, label: option.label }));
+    return <Field key={field} label={fieldLabel(rule, label)} required={req} error={fieldErrors[field]}>
+      <div ref={(element) => { fieldRefs.current[field] = element; }}>
+        <SearchableSelect
+          options={list}
+          value={textValue(data[field])}
+          placeholder={rule?.placeholder || `Select ${fieldLabel(rule, label).toLowerCase()}…`}
+          disabled={readOnly}
+          allowCustom
+          invalid={Boolean(fieldErrors[field])}
+          onChange={(next) => setValue(field, next)}
+        />
+      </div>
     </Field>;
   }
 
@@ -231,15 +247,21 @@ export function CompanyFormDialog({
     inputMode?: "decimal" | "numeric" | "text" | "email" | "url" | "tel" | "search";
     placeholder?: string;
   } = {}) {
-    return <Field key={field} label={label} required={options.required} error={fieldErrors[field]}>
+    const rule = fieldRule(formConfig, field);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, options.required ?? false);
+    return <Field key={field} label={fieldLabel(rule, label)} required={req} error={fieldErrors[field]}>
       <input
         ref={(element) => { fieldRefs.current[field] = element; }}
         type={options.type ?? "text"}
         inputMode={options.inputMode}
-        maxLength={options.maxLength}
-        placeholder={options.placeholder}
+        minLength={rule?.minLength ?? undefined}
+        maxLength={rule?.maxLength ?? options.maxLength}
+        placeholder={options.placeholder || rule?.placeholder || undefined}
         value={textValue(data[field])}
-        required={options.required}
+        required={req}
+        disabled={readOnly}
         onChange={(event) => setValue(
           field,
           options.type === "number"
@@ -250,52 +272,78 @@ export function CompanyFormDialog({
         )}
         aria-invalid={Boolean(fieldErrors[field])}
       />
+      {rule && !rule.allowSpecialChars && ["text", "textarea"].includes(rule.type) && <small className="field-rule-badge">No special chars</small>}
+      {rule?.helpText && <small className="company-help">{rule.helpText}</small>}
     </Field>;
   }
 
   function renderParentAccount() {
-    const listId = "company-parent-options";
-    return <Field label="Parent account">
-      <input
-        ref={(element) => { fieldRefs.current.parent_id = element; }}
-        list={listId}
-        value={textValue(data.parent_id)}
-        onChange={(event) => setValue("parent_id", event.target.value)}
-        placeholder="Search company name"
-      />
-      <datalist id={listId}>{companies.filter((company) => company.id !== initialRecord?.id).map((company) => <option key={company.id} value={company.id}>{company.name} ({company.entity_type})</option>)}</datalist>
+    const rule = fieldRule(formConfig, "parent_id");
+    if (isFieldHidden(rule, userRole)) return null;
+    const opts = companies
+      .filter((company) => company.id !== initialRecord?.id)
+      .map((company) => ({ value: company.id, label: company.name, meta: company.entity_type }));
+    return <Field label={fieldLabel(rule, "Parent account")}>
+      <div ref={(element) => { fieldRefs.current.parent_id = element; }}>
+        <SearchableSelect
+          options={opts}
+          value={textValue(data.parent_id)}
+          placeholder="Search company name…"
+          disabled={isFieldReadOnly(rule, userRole)}
+          onChange={(next) => setValue("parent_id", next)}
+        />
+      </div>
     </Field>;
   }
 
   function renderMultiChoice(field: string, label: string, required = false) {
+    const rule = fieldRule(formConfig, field);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, required);
     const selected = stringList(data[field]);
     const activeOptions = masterData[listKeys[field]] ?? [];
     const knownValues = new Set(activeOptions.map((option) => option.value));
     const list = [
-      ...activeOptions,
-      ...selected.filter((value) => !knownValues.has(value)).map((value) => ({ id: `inactive-${field}-${value}`, value, label: `${value} (inactive)`, is_active: false })),
+      ...activeOptions.map((opt) => ({ value: opt.value, label: opt.label })),
+      ...selected.filter((value) => !knownValues.has(value)).map((value) => ({ value, label: `${value} (inactive)` })),
     ];
-    return <fieldset className="company-choice-field" key={field}>
-      <legend>{label}{required && <> <b>*</b></>}</legend>
+    return <div className="company-choice-field" key={field} ref={(element) => { fieldRefs.current[field] = element; }}>
+      <span className="choice-field-label">{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>
+      {field === "allowed_types" ? (
+        <PillMultiSelect
+          options={list}
+          value={selected}
+          disabled={readOnly}
+          emptyText="No values configured. Ask an administrator to add options."
+          onChange={(next) => setValue(field, next)}
+        />
+      ) : (
+        <SearchableMultiSelect
+          options={list}
+          value={selected}
+          disabled={readOnly}
+          placeholder={`Select ${fieldLabel(rule, label).toLowerCase()}…`}
+          invalid={Boolean(fieldErrors[field])}
+          onChange={(next) => setValue(field, next)}
+        />
+      )}
       {fieldErrors[field] && <small className="field-error" role="alert">{fieldErrors[field]}</small>}
-      <div className="company-choice-list" ref={(element) => { fieldRefs.current[field] = element; }}>
-        {list.map((option, index) => <label key={option.id}>
-          <input type="checkbox" required={required && index === 0 && selected.length === 0} checked={selected.includes(option.value)} onChange={(event) => {
-            setValue(field, event.target.checked ? [...selected, option.value] : selected.filter((value) => value !== option.value));
-          }} />
-          <span>{option.label}</span>
-        </label>)}
-      </div>
-      {list.length === 0 && <small className="company-help">No values configured. Ask an administrator to add options.</small>}
-    </fieldset>;
+    </div>;
   }
 
   function renderBoolean(field: string, label: string) {
-    return <Field key={field} label={label} error={fieldErrors[field]}>
-      <select value={data[field] === true ? "true" : data[field] === false ? "false" : ""} onChange={(event) => setValue(field, event.target.value === "" ? null : event.target.value === "true")}>
-        <option value="">Select…</option><option value="true">Yes</option><option value="false">No</option>
-      </select>
-    </Field>;
+    const rule = fieldRule(formConfig, field);
+    if (isFieldHidden(rule, userRole)) return null;
+    return <div className="company-form-field" key={field}>
+      <ToggleSwitch
+        label={fieldLabel(rule, label)}
+        checked={data[field] === true}
+        disabled={isFieldReadOnly(rule, userRole)}
+        onChange={(next) => setValue(field, next)}
+      />
+      {fieldErrors[field] && <small className="field-error" role="alert">{fieldErrors[field]}</small>}
+    </div>;
   }
 
   function renderFile(field: "w9_file" | "coi_file", label: string) {
@@ -326,7 +374,7 @@ export function CompanyFormDialog({
       </Field>;
     }
     if (field === "primary_contact") {
-      return <Field key={field} label={label} error={fieldErrors[errorKey]}><select value={row.primary_contact ? "true" : "false"} onChange={(event) => setRepeatValue(section, index, field, event.target.value === "true")}><option value="false">No</option><option value="true">Yes</option></select></Field>;
+      return <div className="company-form-field" key={field}><ToggleSwitch label={label} checked={Boolean(row.primary_contact)} onChange={(next) => setRepeatValue(section, index, field, next)} />{fieldErrors[errorKey] && <small className="field-error" role="alert">{fieldErrors[errorKey]}</small>}</div>;
     }
     return <Field key={field} label={label} required={(section === "contacts" && ["name", "email"].includes(field)) || (section === "contracts" && field === "type")} error={fieldErrors[errorKey]}>
       <input
@@ -373,10 +421,12 @@ export function CompanyFormDialog({
         data: submittedData,
         repeats,
         draft: mode === "draft",
+        custom_fields: customFields,
         ...(initialRecord ? { version: initialRecord.version } : {}),
       });
       if (mode === "another" && !initialRecord) {
         setData(makeInitialData());
+        setCustomFields({});
         setRepeats({ locations: [], contacts: [], contracts: [] });
         setEntityType("client");
         setSuccess("Saved. You can add another company or vendor.");
@@ -478,6 +528,14 @@ export function CompanyFormDialog({
           <summary>Contracts <span>Agreements and expiry dates</span></summary>
           {renderRepeatSection("contracts", "Contracts", [["type", "Contract type"], ["signed_date", "Signed date", "date"], ["expiry", "Expiry date", "date"], ["file", "Contract document"]])}
         </details>
+        <CustomFieldsSection
+          formConfig={formConfig}
+          userRole={userRole}
+          masterData={masterData}
+          values={customFields}
+          errors={fieldErrors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {success && <p className="company-form-success" role="status">{success}</p>}
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions">

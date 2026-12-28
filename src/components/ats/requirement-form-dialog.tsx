@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
 import { ApiError, downloadDocument, getCompany, getMasterData, getRequirementLookups, uploadDocument } from "@/lib/ats-api";
-import type { MasterDataOption, RecordFile, RequirementRecord, RequirementRecruiter } from "@/lib/ats-data";
+import type { CustomFieldValues, FormConfig, MasterDataOption, RecordFile, RequirementRecord, RequirementRecruiter } from "@/lib/ats-data";
 import type { WorkspaceUser } from "@/components/ats/workspace-sidebar";
+import { fieldLabel, fieldRule, isFieldHidden, isFieldReadOnly, isFieldRequired } from "@/lib/form-config-utils";
+import { PillMultiSelect, SearchableMultiSelect, SearchableSelect, ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 const fieldKeys = [
   "client_id", "end_client_id", "vendor_id", "contact_id", "client_ref", "source", "received_on",
@@ -71,17 +74,20 @@ function Field({ label, required, error, children }: { label: string; required?:
 export function RequirementFormDialog({
   initialRecord,
   user,
+  formConfig,
   onCancel,
   onSave,
   onSaved,
 }: {
   initialRecord?: RequirementRecord;
   user: WorkspaceUser;
+  formConfig?: FormConfig;
   onCancel: () => void;
-  onSave: (input: { data: RequirementData; recruiters: RequirementRecruiter[]; draft: boolean; version?: number }) => Promise<RequirementRecord>;
+  onSave: (input: { data: RequirementData; recruiters: RequirementRecruiter[]; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<RequirementRecord>;
   onSaved: (record: RequirementRecord) => void;
 }) {
   const [data, setData] = useState<RequirementData>(() => initialData(initialRecord));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(initialRecord?.custom_fields ?? {}) }));
   const [recruiters, setRecruiters] = useState<RequirementRecruiter[]>(() => initialRecord?.recruiters ?? []);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string; dba: string | null; entity_type: "client" | "vendor" }>>([]);
   const [users, setUsers] = useState<Array<{ id: string; name: string; email: string }>>([]);
@@ -137,13 +143,35 @@ export function RequirementFormDialog({
   }
 
   function field(key: string, label: string, options: { required?: boolean; type?: string; maxLength?: number; listKey?: string } = {}) {
-    const list = options.listKey ? masterData[options.listKey] ?? [] : [];
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, user.role)) return null;
+    const readOnly = isFieldReadOnly(rule, user.role);
+    const req = isFieldRequired(rule, options.required ?? false);
+    const list = options.listKey ? (masterData[options.listKey] ?? []).map((opt) => ({ value: opt.value, label: opt.label })) : [];
     const isSelect = Boolean(staticOptions[key]);
+
+    if (options.listKey && !isSelect) {
+      return <Field key={key} label={fieldLabel(rule, label)} required={req} error={errors[key]}>
+        <div ref={(element) => { refs.current[key] = element; }}>
+          <SearchableSelect
+            options={list}
+            value={asText(data[key])}
+            placeholder={rule?.placeholder || `Select ${fieldLabel(rule, label).toLowerCase()}…`}
+            disabled={readOnly}
+            allowCustom
+            invalid={Boolean(errors[key])}
+            onChange={(next) => setValue(key, next)}
+          />
+        </div>
+      </Field>;
+    }
+
     const control = isSelect
       ? <select
         ref={(element) => { refs.current[key] = element; }}
         value={asText(data[key])}
-        required={options.required}
+        required={req}
+        disabled={readOnly}
         onChange={(event) => setValue(key, event.target.value)}
         aria-invalid={Boolean(errors[key])}
       >
@@ -152,19 +180,22 @@ export function RequirementFormDialog({
       </select>
       : <input
         ref={(element) => { refs.current[key] = element; }}
-        type={options.type ?? "text"}
-        maxLength={options.maxLength}
-        list={options.listKey ? `requirement-${options.listKey}` : undefined}
+        type={options.type === "search" ? "text" : (options.type ?? "text")}
+        minLength={rule?.minLength ?? undefined}
+        maxLength={rule?.maxLength ?? options.maxLength}
+        placeholder={rule?.placeholder || undefined}
         value={asText(data[key])}
-        required={options.required}
+        required={req}
+        disabled={readOnly}
         min={options.type === "number" ? 0 : undefined}
         step={options.type === "number" ? "any" : undefined}
         onChange={(event) => setValue(key, options.type === "number" ? (event.target.value ? Number(event.target.value) : null) : event.target.value)}
         aria-invalid={Boolean(errors[key])}
       />;
-    return <Field key={key} label={label} required={options.required} error={errors[key]}>
+    return <Field key={key} label={fieldLabel(rule, label)} required={req} error={errors[key]}>
       {control}
-      {options.listKey && <datalist id={`requirement-${options.listKey}`}>{list.map((option) => <option key={option.id} value={option.value}>{option.label}</option>)}</datalist>}
+      {rule && !rule.allowSpecialChars && ["text", "textarea"].includes(rule.type) && <small className="field-rule-badge">No special chars</small>}
+      {rule?.helpText && <small className="company-help">{rule.helpText}</small>}
     </Field>;
   }
 
@@ -188,27 +219,46 @@ export function RequirementFormDialog({
   }
 
   function multiChoice(key: string, label: string, required = false, masterKey?: string) {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, user.role)) return null;
+    const readOnly = isFieldReadOnly(rule, user.role);
+    const req = isFieldRequired(rule, required);
     const selected = asList(data[key]);
-    const options = multiOptions[key] ?? (masterKey ? (masterData[masterKey] ?? []).map((option) => option.value) : []);
-    return <fieldset className="company-choice-field" ref={(element) => { refs.current[key] = element; }}>
-      <legend>{label}{required && <> <b>*</b></>}</legend>
+    const opts = (multiOptions[key]
+      ? multiOptions[key].map((value) => ({ value, label: value }))
+      : masterKey
+        ? (masterData[masterKey] ?? []).map((option) => ({ value: option.value, label: option.label }))
+        : []);
+    return <div className="company-choice-field" ref={(element) => { refs.current[key] = element; }}>
+      <span className="choice-field-label">{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>
+      {key === "engagement_types" ? (
+        <PillMultiSelect options={opts} value={selected} disabled={readOnly} onChange={(next) => setValue(key, next)} />
+      ) : (
+        <SearchableMultiSelect
+          options={opts}
+          value={selected}
+          disabled={readOnly}
+          placeholder={`Select ${fieldLabel(rule, label).toLowerCase()}…`}
+          invalid={Boolean(errors[key])}
+          onChange={(next) => setValue(key, next)}
+        />
+      )}
       {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
-      <div className="company-choice-list">
-        {options.map((value, index) => <label key={value}>
-          <input type="checkbox" required={required && index === 0 && selected.length === 0} checked={selected.includes(value)} onChange={(event) => setValue(key, event.target.checked ? [...selected, value] : selected.filter((item) => item !== value))} />
-          <span>{value}</span>
-        </label>)}
-      </div>
-      {!options.length && <small className="company-help">Configure values in Admin master data.</small>}
-    </fieldset>;
+    </div>;
   }
 
   function booleanField(key: string, label: string, required = false) {
-    return <Field key={key} label={label} required={required} error={errors[key]}>
-      <select ref={(element) => { refs.current[key] = element; }} value={data[key] === true ? "true" : data[key] === false ? "false" : ""} required={required} onChange={(event) => setValue(key, event.target.value === "" ? null : event.target.value === "true")} aria-invalid={Boolean(errors[key])}>
-        <option value="">Select…</option><option value="true">Yes</option><option value="false">No</option>
-      </select>
-    </Field>;
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, user.role)) return null;
+    return <div className="company-form-field" key={key} ref={(element) => { refs.current[key] = element; }}>
+      <ToggleSwitch
+        label={`${fieldLabel(rule, label)}${isFieldRequired(rule, required) ? " *" : ""}`}
+        checked={data[key] === true}
+        disabled={isFieldReadOnly(rule, user.role)}
+        onChange={(next) => setValue(key, next)}
+      />
+      {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
+    </div>;
   }
 
   async function uploadJobDescription(file: File | undefined) {
@@ -235,9 +285,10 @@ export function RequirementFormDialog({
     setSaveError("");
     setSuccess("");
     try {
-      const saved = await onSave({ data, recruiters, draft, ...(initialRecord ? { version: initialRecord.version } : {}) });
+      const saved = await onSave({ data, recruiters, draft, custom_fields: customFields, ...(initialRecord ? { version: initialRecord.version } : {}) });
       if (mode === "another" && !initialRecord) {
         setData(initialData());
+        setCustomFields({});
         setRecruiters([]);
         setSuccess("Requirement saved. Add another requirement.");
       } else {
@@ -331,6 +382,14 @@ export function RequirementFormDialog({
             <button type="button" className="secondary-button company-add-row" onClick={() => setRecruiters((current) => [...current, { user_id: "", role: "", credit_pct: 0 }])}><Plus size={14} />Add recruiter</button>
           </div>
         </details>
+        <CustomFieldsSection
+          formConfig={formConfig}
+          userRole={user.role}
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {success && <p className="company-form-success" role="status">{success}</p>}
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions">

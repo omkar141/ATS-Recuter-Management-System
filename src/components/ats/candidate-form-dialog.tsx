@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
 import { ApiError, downloadDocument, getCompanies, getCompany, getMasterData, parseResume, uploadDocument, type UploadedFile } from "@/lib/ats-api";
-import type { CandidateRecord, CandidateRepeatRow, CandidateSkill, CompanyEntityType, MasterDataOption, RecordFile } from "@/lib/ats-data";
+import type { CandidateRecord, CandidateRepeatRow, CandidateSkill, CompanyEntityType, CustomFieldValues, FormConfig, MasterDataOption, RecordFile } from "@/lib/ats-data";
+import { fieldLabel, fieldRule, isFieldHidden, isFieldReadOnly, isFieldRequired } from "@/lib/form-config-utils";
+import { PillMultiSelect, SearchableSelect, SkillChipPicker, ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type CandidateData = Record<string, unknown>;
 type RepeatSection = keyof CandidateRecord["repeats"];
@@ -79,17 +82,22 @@ function initialData(record?: CandidateRecord): CandidateData {
 export function CandidateFormDialog({
   initialRecord,
   userName,
+  userRole = "user",
+  formConfig,
   onCancel,
   onSave,
   onSaved,
 }: {
   initialRecord?: CandidateRecord;
   userName: string;
+  userRole?: string;
+  formConfig?: FormConfig;
   onCancel: () => void;
-  onSave: (input: { data: CandidateData; repeats: CandidateRecord["repeats"]; draft: boolean; version?: number }) => Promise<CandidateRecord>;
+  onSave: (input: { data: CandidateData; repeats: CandidateRecord["repeats"]; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<CandidateRecord>;
   onSaved: (record: CandidateRecord) => void;
 }) {
   const [data, setData] = useState<CandidateData>(() => initialData(initialRecord));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(initialRecord?.custom_fields ?? {}) }));
   const [repeats, setRepeats] = useState<CandidateRecord["repeats"]>(() => ({
     education: initialRecord?.repeats.education ?? [],
     work_history: initialRecord?.repeats.work_history ?? [],
@@ -210,59 +218,97 @@ export function CandidateFormDialog({
   }
 
   function field(fieldKey: string, label: string, options: { type?: string; required?: boolean; maxLength?: number } = {}) {
-    const optionsList = masterData[lookupKeys[fieldKey]] ?? [];
+    const rule = fieldRule(formConfig, fieldKey);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, options.required ?? false);
     const isLookup = Boolean(lookupKeys[fieldKey]);
-    const listId = `candidate-options-${fieldKey}`;
-    return <Field key={fieldKey} label={label} required={options.required} error={errors[fieldKey]}>
-      <input
-        ref={(element) => { refs.current[fieldKey] = element; }}
-        type={options.type ?? "text"}
-        maxLength={options.maxLength}
-        list={isLookup ? listId : undefined}
-        value={stringValue(data[fieldKey])}
-        required={options.required}
-        onChange={(event) => setValue(fieldKey, options.type === "number" ? (event.target.value ? Number(event.target.value) : null) : options.type === "date" && !event.target.value ? null : event.target.value)}
-        aria-invalid={Boolean(errors[fieldKey])}
-      />
-      {isLookup && <datalist id={listId}>{optionsList.map((option) => <option key={option.id} value={option.value}>{option.label}</option>)}</datalist>}
+    const optionsList = (masterData[lookupKeys[fieldKey]] ?? []).map((option) => ({ value: option.value, label: option.label }));
+    if (isLookup) {
+      return <Field key={fieldKey} label={fieldLabel(rule, label)} required={req} error={errors[fieldKey]}>
+        <div ref={(element) => { refs.current[fieldKey] = element; }}>
+          <SearchableSelect
+            options={optionsList}
+            value={stringValue(data[fieldKey])}
+            placeholder={rule?.placeholder || `Select ${fieldLabel(rule, label).toLowerCase()}…`}
+            disabled={readOnly}
+            allowCustom
+            invalid={Boolean(errors[fieldKey])}
+            onChange={(next) => setValue(fieldKey, next)}
+          />
+        </div>
+        {rule?.helpText && <small className="company-help">{rule.helpText}</small>}
+      </Field>;
+    }
+    return <Field key={fieldKey} label={fieldLabel(rule, label)} required={req} error={errors[fieldKey]}>
+      {fieldKey === "summary" || fieldKey === "notes" ? (
+        <textarea
+          ref={(element) => { refs.current[fieldKey] = element; }}
+          minLength={rule?.minLength ?? undefined}
+          maxLength={rule?.maxLength ?? options.maxLength}
+          placeholder={rule?.placeholder || undefined}
+          value={stringValue(data[fieldKey])}
+          required={req}
+          disabled={readOnly}
+          onChange={(event) => setValue(fieldKey, event.target.value)}
+          aria-invalid={Boolean(errors[fieldKey])}
+        />
+      ) : (
+        <input
+          ref={(element) => { refs.current[fieldKey] = element; }}
+          type={options.type ?? "text"}
+          minLength={rule?.minLength ?? undefined}
+          maxLength={rule?.maxLength ?? options.maxLength}
+          placeholder={rule?.placeholder || undefined}
+          value={stringValue(data[fieldKey])}
+          required={req}
+          disabled={readOnly}
+          onChange={(event) => setValue(fieldKey, options.type === "number" ? (event.target.value ? Number(event.target.value) : null) : options.type === "date" && !event.target.value ? null : event.target.value)}
+          aria-invalid={Boolean(errors[fieldKey])}
+        />
+      )}
+      {rule && !rule.allowSpecialChars && ["text", "textarea"].includes(rule.type) && <small className="field-rule-badge">No special chars</small>}
+      {rule?.helpText && <small className="company-help">{rule.helpText}</small>}
     </Field>;
   }
 
   function multiChoice(key: string, label: string, listKey = key) {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, key === "engagement_prefs");
     const options = masterData[lookupKeys[listKey]] ?? [];
     const selected = listValue(data[key]);
     const missing = selected.filter((value) => !options.some((option) => option.value === value));
-    return <fieldset className="company-choice-field" key={key} ref={(element) => { refs.current[key] = element; }}>
-      <legend>{label}{key === "engagement_prefs" ? <> <b>*</b></> : null}</legend>
+    const mergedOptions = [
+      ...options.map((opt) => ({ value: opt.value, label: opt.label })),
+      ...missing.map((value) => ({ value, label: `${value} (inactive)` })),
+    ];
+    return <div className="company-choice-field" key={key} ref={(element) => { refs.current[key] = element; }}>
+      <span className="choice-field-label">{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>
+      <PillMultiSelect options={mergedOptions} value={selected} disabled={readOnly} onChange={(next) => setValue(key, next)} />
       {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
-      <div className="company-choice-list">
-        {[...options, ...missing.map((value) => ({ id: `inactive-${key}-${value}`, value, label: `${value} (inactive)` }))].map((option) => <label key={option.id}>
-          <input type="checkbox" checked={selected.includes(option.value)} onChange={(event) => setValue(key, event.target.checked ? [...selected, option.value] : selected.filter((value) => value !== option.value))} />
-          <span>{option.label}</span>
-        </label>)}
-      </div>
-    </fieldset>;
+    </div>;
   }
 
   function skillList(key: "primary_skills" | "secondary_skills", label: string, required = false) {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole)) return null;
+    const readOnly = isFieldReadOnly(rule, userRole);
+    const req = isFieldRequired(rule, required);
     const selected = Array.isArray(data[key]) ? data[key] as CandidateSkill[] : [];
-    const options = masterData[lookupKeys.skills] ?? [];
-    const toggleSkill = (name: string, checked: boolean) => setValue(key, checked
-      ? [...selected, { name, years: 0 }]
-      : selected.filter((item) => item.name !== name));
-    return <fieldset className="company-choice-field" key={key} ref={(element) => { refs.current[key] = element; }}>
-      <legend>{label}{required && <> <b>*</b></>}</legend>
+    const options = (masterData[lookupKeys.skills] ?? []).map((opt) => ({ value: opt.value, label: opt.label }));
+    return <div className="company-choice-field" key={key} ref={(element) => { refs.current[key] = element; }}>
+      <span className="choice-field-label">{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>
+      <SkillChipPicker
+        options={options}
+        value={selected}
+        disabled={readOnly}
+        placeholder={options.length ? `Add ${fieldLabel(rule, label).toLowerCase()}…` : "Configure skill options in Admin"}
+        onChange={(next) => setValue(key, next)}
+      />
       {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
-      <div className="candidate-skills-list">{options.map((option) => {
-        const skill = selected.find((item) => item.name === option.value);
-        return <label key={option.id}>
-          <input type="checkbox" checked={Boolean(skill)} onChange={(event) => toggleSkill(option.value, event.target.checked)} />
-          <span>{option.label}</span>
-          {skill && <input aria-label={`${option.label} years`} min={0} max={50} type="number" value={skill.years} onChange={(event) => setValue(key, selected.map((item) => item.name === option.value ? { ...item, years: Number(event.target.value) } : item))} />}
-        </label>;
-      })}</div>
-      {!options.length && <small className="company-help">Configure skill options in Admin master data.</small>}
-    </fieldset>;
+    </div>;
   }
 
   function listText(key: string, label: string) {
@@ -322,9 +368,10 @@ export function CandidateFormDialog({
     setSuccess("");
     try {
       const payload = { ...data, owner_id: initialRecord?.owner_id || undefined };
-      const saved = await onSave({ data: payload, repeats, draft: mode === "draft", ...(initialRecord ? { version: initialRecord.version } : {}) });
+      const saved = await onSave({ data: payload, repeats, draft: mode === "draft", custom_fields: customFields, ...(initialRecord ? { version: initialRecord.version } : {}) });
       if (mode === "another" && !initialRecord) {
         setData(initialData());
+        setCustomFields({});
         setRepeats({ education: [], work_history: [], references: [], documents: [] });
         setSuccess("Candidate saved. Add another candidate.");
       } else onSaved(saved);
@@ -346,7 +393,7 @@ export function CandidateFormDialog({
     <section className="company-form-dialog" role="dialog" aria-modal="true" aria-labelledby="candidate-form-heading">
       <header className="company-form-header"><div><h2 id="candidate-form-heading">{initialRecord ? "Edit candidate" : "Add candidate"}</h2><p>Upload a resume to prefill contact details, then review and complete the profile.</p></div><button type="button" className="icon-button" onClick={onCancel} disabled={isSaving} aria-label="Close form"><X size={19} /></button></header>
       <form className="company-form-body" onSubmit={submit}>
-        <details className="company-form-section" open><summary>Resume <span>PDF, DOC, DOCX, JPG or PNG</span></summary><div className="company-form-grid">{fileInput("resume_file", "Resume", data.resume_file as RecordFile | null)}{field("current_title", "Current job title", { required: true, maxLength: 200 })}</div>{resumeParseMessage && <p className="company-help" role="status">{resumeParseMessage}</p>}</details>
+        <details className="company-form-section" open><summary>Resume <span>PDF, DOC, DOCX, JPG or PNG</span></summary><div className="company-form-grid">{fileInput("resume_file", "Resume", data.resume_file as RecordFile | null)}</div>{resumeParseMessage && <p className="company-help" role="status">{resumeParseMessage}</p>}</details>
         <details className="company-form-section" open><summary>Personal and contact <span>Name and contact details</span></summary><div className="company-form-grid">
           {field("first_name", "First name", { required: true, maxLength: 100 })}{field("middle_name", "Middle name", { maxLength: 100 })}{field("last_name", "Last name", { required: true, maxLength: 100 })}{field("email", "Email", { required: true, type: "email", maxLength: 254 })}{field("alt_email", "Alternate email", { type: "email", maxLength: 254 })}{field("phone", "Phone", { required: true, type: "tel", maxLength: 32 })}{field("alt_phone", "Alternate phone", { type: "tel", maxLength: 32 })}{field("linkedin_url", "LinkedIn URL", { type: "url", maxLength: 2048 })}
         </div></details>
@@ -367,8 +414,24 @@ export function CandidateFormDialog({
           {listValue(data.engagement_prefs).includes("C2C") && <div className="company-form-grid"><Field label="C2C vendor" required error={errors.vendor_id}><select ref={(element) => { refs.current.vendor_id = element; }} value={stringValue(data.vendor_id)} onChange={(event) => { setValue("vendor_id", event.target.value); setValue("vendor_contact_id", ""); }}><option value="">Select vendor…</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select></Field><Field label="Vendor contact" required error={errors.vendor_contact_id}><select ref={(element) => { refs.current.vendor_contact_id = element; }} value={stringValue(data.vendor_contact_id)} onChange={(event) => setValue("vendor_contact_id", event.target.value)}><option value="">Select contact…</option>{(vendorContacts.vendorId === data.vendor_id ? vendorContacts.contacts : []).map((contact, index) => <option key={contact.id ?? index} value={contact.id}>{contact.name}{contact.email ? ` · ${contact.email}` : ""}</option>)}</select></Field></div>}
         </details>
         <details className="company-form-section" open><summary>Source and consent <span>Source, consent, and contact preferences</span></summary><div className="company-form-grid">
-          {field("source", "Source", { required: true })}{field("referred_by", "Referred by", { maxLength: 255 })}<Field label="Consent given" required error={errors.consent_given}><select ref={(element) => { refs.current.consent_given = element; }} value={data.consent_given === true ? "true" : data.consent_given === false ? "false" : ""} onChange={(event) => setValue("consent_given", event.target.value === "" ? null : event.target.value === "true")}><option value="">Select…</option><option value="true">Yes</option><option value="false">No</option></select></Field><Field label="Do not contact"><select value={data.do_not_contact ? "true" : "false"} onChange={(event) => setValue("do_not_contact", event.target.value === "true")}><option value="false">No</option><option value="true">Yes</option></select></Field><Field label="Owner"><input value={initialRecord?.owner || userName || "Current user"} readOnly /></Field>{listText("tags", "Tags")}{field("notes", "Notes")}</div></details>
+          {field("source", "Source", { required: true })}{field("referred_by", "Referred by", { maxLength: 255 })}
+          <div className="company-form-field" ref={(element) => { refs.current.consent_given = element; }}>
+            <ToggleSwitch label="Consent given *" checked={data.consent_given === true} onChange={(next) => setValue("consent_given", next)} />
+            {errors.consent_given && <small className="field-error" role="alert">{errors.consent_given}</small>}
+          </div>
+          <div className="company-form-field">
+            <ToggleSwitch label="Do not contact" checked={data.do_not_contact === true} onChange={(next) => setValue("do_not_contact", next)} />
+          </div>
+          <Field label="Owner"><input value={initialRecord?.owner || userName || "Current user"} readOnly /></Field>{listText("tags", "Tags")}{field("notes", "Notes")}</div></details>
         {repeatSection("education")}{repeatSection("work_history")}{repeatSection("references")}{repeatSection("documents")}
+        <CustomFieldsSection
+          formConfig={formConfig}
+          userRole={userRole}
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {success && <p className="company-form-success" role="status">{success}</p>}{saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={isSaving}>Cancel</button><span /><button type="submit" value="draft" formNoValidate className="secondary-button" disabled={isSaving}>{isSaving && <LoaderCircle className="spin" size={15} />}Save draft</button>{!initialRecord && <button type="submit" value="another" className="secondary-button" disabled={isSaving}>Save and add another</button>}<button type="submit" value="save" className="primary-button" disabled={isSaving}>{isSaving && <LoaderCircle className="spin" size={15} />}Save</button></footer>
       </form>

@@ -8,6 +8,7 @@ import { requireAuth } from "./middleware/require-auth.js";
 import { createCompaniesRouter } from "./routes/companies.js";
 import { createCandidatesRouter } from "./routes/candidates.js";
 import { createMasterDataRouter } from "./routes/master-data.js";
+import { createFormConfigsRouter } from "./routes/form-configs.js";
 import { createRequirementsRouter } from "./routes/requirements.js";
 import { createSubmissionsRouter } from "./routes/submissions.js";
 import { createH1BRouter } from "./routes/h1b.js";
@@ -50,6 +51,7 @@ async function startServer() {
   app.use("/api/ats/companies", createCompaniesRouter(pool, requireSession));
   app.use("/api/ats/candidates", createCandidatesRouter(pool, requireSession));
   app.use("/api/ats/master-data", createMasterDataRouter(pool, requireSession));
+  app.use("/api/ats/form-configs", createFormConfigsRouter(pool, requireSession));
   app.use("/api/ats/uploads", createUploadsRouter(pool, requireSession, uploadDirectory));
 
   app.use((error, _req, res, next) => {

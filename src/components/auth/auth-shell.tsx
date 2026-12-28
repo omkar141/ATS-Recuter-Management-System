@@ -30,22 +30,41 @@ export function AuthShell({
   );
 }
 
-export function AuthConfigurationNotice() {
+export function AuthConfigurationNotice({ databaseUnavailable = false }: { databaseUnavailable?: boolean }) {
   return (
-    <AuthShell title="Workspace setup required" description="Finish the local server configuration before signing in.">
+    <AuthShell
+      title={databaseUnavailable ? "Database is not running" : "Workspace setup required"}
+      description={databaseUnavailable
+        ? "Could not connect to MySQL at the configured DATABASE_URL."
+        : "Finish the local server configuration before signing in."}
+    >
       <div className="auth-form-error" role="alert">
-        <p>This setup guard appears because the app has no usable MySQL connection or authentication configuration. It cannot be bypassed safely; credentials must be configured on the server, not committed to Git.</p>
-        <ol>
-          <li>Copy <code>.env.example</code> to <code>.env</code> in the project root.</li>
-          <li>Start MySQL and create the <code>staffflow_ats</code> database.</li>
-          <li>Set <code>DATABASE_URL</code> to your MySQL host, database, username, and password.</li>
-          <li>Set <code>BETTER_AUTH_SECRET</code> to a unique random value of at least 32 characters (generate one with <code>openssl rand -base64 32</code>).</li>
-          <li>Keep <code>BETTER_AUTH_URL=http://localhost:3000</code> for local development.</li>
-          <li>Set SMTP values if users need password setup or reset emails.</li>
-        </ol>
-        <p>Create the tables and first admin from the project root:</p>
-        <p><code>npm run auth:migrate</code><br /><code>npm run db:migrate</code><br /><code>npm run auth:create-admin -- --email admin@example.com --name &quot;Workspace Admin&quot; --role admin</code></p>
-        <p>Start <code>npm run dev:backend</code> and <code>npm run dev</code> in separate terminals. Full steps are in the README.</p>
+        {databaseUnavailable ? (
+          <>
+            <p>The app is configured for MySQL, but the database server refused the connection (<code>ECONNREFUSED</code>).</p>
+            <ol>
+              <li>Start your MySQL server (for example: <code>sudo service mysql start</code>).</li>
+              <li>Ensure the schema is migrated: <code>npm run auth:migrate &amp;&amp; npm run db:migrate</code>.</li>
+              <li>Start the Express API in a second terminal: <code>npm run dev:backend</code>.</li>
+              <li>Refresh this page to sign in, or enable demo mode in <code>.env</code> for database-free previewing.</li>
+            </ol>
+          </>
+        ) : (
+          <>
+            <p>This setup guard appears because the app has no usable MySQL connection or authentication configuration. It cannot be bypassed safely; credentials must be configured on the server, not committed to Git.</p>
+            <ol>
+              <li>Copy <code>.env.example</code> to <code>.env</code> in the project root.</li>
+              <li>Start MySQL and create the <code>staffflow_ats</code> database.</li>
+              <li>Set <code>DATABASE_URL</code> to your MySQL host, database, username, and password.</li>
+              <li>Set <code>BETTER_AUTH_SECRET</code> to a unique random value of at least 32 characters (generate one with <code>openssl rand -base64 32</code>).</li>
+              <li>Keep <code>BETTER_AUTH_URL=http://localhost:3000</code> for local development.</li>
+              <li>Set SMTP values if users need password setup or reset emails.</li>
+            </ol>
+            <p>Create the tables and first admin from the project root:</p>
+            <p><code>npm run auth:migrate</code><br /><code>npm run db:migrate</code><br /><code>npm run auth:create-admin -- --email admin@example.com --name &quot;Workspace Admin&quot; --role admin</code></p>
+            <p>Start <code>npm run dev:backend</code> and <code>npm run dev</code> in separate terminals. Full steps are in the README.</p>
+          </>
+        )}
       </div>
     </AuthShell>
   );

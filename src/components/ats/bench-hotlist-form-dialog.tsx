@@ -2,16 +2,22 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { LoaderCircle, X } from "lucide-react";
-import { ApiError, getBenchLookups, getHotlistLookups } from "@/lib/ats-api";
-import type { BenchRecord, HotlistRecord } from "@/lib/ats-data";
+import { ApiError, getBenchLookups, getHotlistLookups, getMasterData } from "@/lib/ats-api";
+import type { BenchRecord, CustomFieldValues, FormConfig, HotlistRecord, MasterDataOption } from "@/lib/ats-data";
+import { SearchableMultiSelect, ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type Data = Record<string, unknown>;
 type Props = {
   initialBench?: BenchRecord;
   initialHotlist?: HotlistRecord;
+  defaultKind?: "bench" | "hotlist";
+  userRole?: string;
+  benchFormConfig?: FormConfig;
+  hotlistFormConfig?: FormConfig;
   onCancel: () => void;
-  onSaveBench: (input: { data: Data; draft: boolean; version?: number }) => Promise<BenchRecord>;
-  onSaveHotlist: (input: { data: Data; draft: boolean; version?: number }) => Promise<HotlistRecord>;
+  onSaveBench: (input: { data: Data; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<BenchRecord>;
+  onSaveHotlist: (input: { data: Data; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<HotlistRecord>;
   onSavedBench: (record: BenchRecord) => void;
   onSavedHotlist: (record: HotlistRecord) => void;
 };
@@ -31,7 +37,7 @@ function text(value: unknown) {
 
 function valuesFor(record: BenchRecord | HotlistRecord | undefined, defaults: Data) {
   if (!record) return { ...defaults };
-  const result = { ...defaults, ...record };
+  const result: Data = { ...defaults, ...record };
   if (typeof result.bench_start_date === "string") result.bench_start_date = result.bench_start_date.slice(0, 10);
   if (typeof result.scheduled_at === "string") {
     const date = new Date(result.scheduled_at);
@@ -43,11 +49,14 @@ function valuesFor(record: BenchRecord | HotlistRecord | undefined, defaults: Da
 }
 
 export function BenchHotlistFormDialog({
-  initialBench, initialHotlist, onCancel, onSaveBench, onSaveHotlist, onSavedBench, onSavedHotlist,
+  initialBench, initialHotlist, defaultKind = "bench", userRole = "user", benchFormConfig, hotlistFormConfig, onCancel, onSaveBench, onSaveHotlist, onSavedBench, onSavedHotlist,
 }: Props) {
-  const [kind, setKind] = useState<"bench" | "hotlist">(initialBench ? "bench" : "hotlist");
+  const initialKind = initialBench ? "bench" : initialHotlist ? "hotlist" : defaultKind;
+  const [kind, setKind] = useState<"bench" | "hotlist">(initialKind);
   const existing = initialBench ?? initialHotlist;
-  const [data, setData] = useState<Data>(() => valuesFor(existing, initialBench ? benchDefaults : hotlistDefaults));
+  const [data, setData] = useState<Data>(() => valuesFor(existing, initialKind === "bench" ? benchDefaults : hotlistDefaults));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(existing?.custom_fields ?? {}) }));
+  const [masterData, setMasterData] = useState<Record<string, MasterDataOption[]>>({});
   const [lookups, setLookups] = useState<{ candidates: Array<{ id: string; name: string; work_auth?: string | null; city?: string | null; state?: string | null; availability?: string | null; skills?: string | null; consent_given?: boolean | null; do_not_contact?: boolean }>; users: Array<{ id: string; name: string }> }>({ candidates: [], users: [] });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
@@ -56,7 +65,8 @@ export function BenchHotlistFormDialog({
   useEffect(() => {
     let active = true;
     const load = kind === "bench" ? getBenchLookups() : getHotlistLookups().then((result) => ({ ...result, users: [] }));
-    load.then((result) => { if (active) setLookups(result); })
+    Promise.all([load, getMasterData()])
+      .then(([result, options]) => { if (active) { setLookups(result); setMasterData(options); } })
       .catch((cause: unknown) => { if (active) setSaveError(cause instanceof Error ? cause.message : "Could not load candidate lookups."); });
     return () => { active = false; };
   }, [kind]);
@@ -80,7 +90,7 @@ export function BenchHotlistFormDialog({
     setErrors({});
     try {
       if (kind === "bench") {
-        const saved = await onSaveBench({ data, draft, ...(initialBench ? { version: initialBench.version } : {}) });
+        const saved = await onSaveBench({ data, draft, custom_fields: customFields, ...(initialBench ? { version: initialBench.version } : {}) });
         onSavedBench(saved);
       } else {
         const scheduledAt = typeof data.scheduled_at === "string" && data.scheduled_at
@@ -89,6 +99,7 @@ export function BenchHotlistFormDialog({
         const saved = await onSaveHotlist({
           data: { ...data, scheduled_at: scheduledAt },
           draft,
+          custom_fields: customFields,
           ...(initialHotlist ? { version: initialHotlist.version } : {}),
         });
         onSavedHotlist(saved);
@@ -141,15 +152,45 @@ export function BenchHotlistFormDialog({
             <label className="company-form-field"><span>Campaign title <b>*</b></span><input required value={text(data.title)} onChange={(event) => setValue("title", event.target.value)} />{errors.title && <small className="field-error">{errors.title}</small>}</label>
             <label className="company-form-field"><span>Status</span><select value={text(data.status)} onChange={(event) => setValue("status", event.target.value)}>{["Draft", "Scheduled", "Completed", "Cancelled"].map((status) => <option key={status}>{status}</option>)}</select>{errors.status && <small className="field-error">{errors.status}</small>}</label>
             <label className="company-form-field"><span>Scheduled date and time</span><input type="datetime-local" value={text(data.scheduled_at)} onChange={(event) => setValue("scheduled_at", event.target.value)} />{errors.scheduled_at && <small className="field-error">{errors.scheduled_at}</small>}</label>
-            <label className="company-form-field"><span><input type="checkbox" checked={data.consent_confirmed === true} onChange={(event) => setValue("consent_confirmed", event.target.checked)} /> Consent confirmed for selected candidates</span>{errors.consent_confirmed && <small className="field-error">{errors.consent_confirmed}</small>}</label>
+            <div className="company-form-field">
+              <ToggleSwitch
+                label="Consent confirmed for selected candidates"
+                checked={data.consent_confirmed === true}
+                onChange={(next) => setValue("consent_confirmed", next)}
+              />
+              {errors.consent_confirmed && <small className="field-error">{errors.consent_confirmed}</small>}
+            </div>
           </div>
-          <label className="company-form-field"><span>Audience <b>*</b></span><select multiple size={8} value={candidateIds} onChange={(event) => setValue("candidate_ids", Array.from(event.target.selectedOptions, (option) => option.value))}>{lookups.candidates.map((candidate) => {
-            const optedIn = candidate.consent_given === true && candidate.do_not_contact !== true;
-            return <option key={candidate.id} value={candidate.id} disabled={!optedIn && !candidateIds.includes(candidate.id)}>{candidate.name} · {candidate.skills ?? "No skills listed"}{optedIn ? "" : " · Not opted in"}</option>;
-          })}</select>{errors.candidate_ids && <small className="field-error">{errors.candidate_ids}</small>}</label>
+          <div className="company-form-field">
+            <span className="choice-field-label">Audience <b>*</b></span>
+            <SearchableMultiSelect
+              options={lookups.candidates.map((candidate) => {
+                const optedIn = candidate.consent_given === true && candidate.do_not_contact !== true;
+                return {
+                  value: candidate.id,
+                  label: candidate.name,
+                  meta: `${candidate.skills || "No skills listed"}${optedIn ? " · Opted in" : " · Not opted in"}`,
+                  disabled: !optedIn && !candidateIds.includes(candidate.id),
+                };
+              })}
+              value={candidateIds}
+              placeholder="Search and select opted-in candidates…"
+              invalid={Boolean(errors.candidate_ids)}
+              onChange={(next) => setValue("candidate_ids", next)}
+            />
+            {errors.candidate_ids && <small className="field-error">{errors.candidate_ids}</small>}
+          </div>
           <label className="company-form-field"><span>Campaign criteria</span><textarea value={text(data.criteria)} onChange={(event) => setValue("criteria", event.target.value)} /></label>
           <label className="company-form-field"><span>Description</span><textarea value={text(data.description)} onChange={(event) => setValue("description", event.target.value)} /></label>
         </>}
+        <CustomFieldsSection
+          formConfig={kind === "bench" ? benchFormConfig : hotlistFormConfig}
+          userRole={userRole}
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={saving}>Cancel</button><span />
           <button type="submit" value="draft" formNoValidate className="secondary-button" disabled={saving}>{saving && <LoaderCircle className="spin" size={15} />}Save draft</button>

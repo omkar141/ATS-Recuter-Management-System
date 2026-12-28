@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { FileUser, Pencil, X } from "lucide-react";
 import { downloadDocument, getRecordActivity } from "@/lib/ats-api";
-import type { CandidateRecord, RecordActivity, RecordFile } from "@/lib/ats-data";
+import type { CandidateRecord, FormConfig, RecordActivity, RecordFile } from "@/lib/ats-data";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 type CandidateTab = "Overview" | "Resumes" | "Skills" | "Submissions" | "Interviews" | "Documents" | "Activity";
 
@@ -47,10 +48,14 @@ function CandidateFieldList({ values }: { values: Array<[string, unknown]> }) {
 
 export function CandidateRecordDrawer({
   record,
+  formConfig,
+  userRole = "user",
   onClose,
   onEdit,
 }: {
   record: CandidateRecord;
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -100,6 +105,7 @@ export function CandidateRecordDrawer({
             ["Created by", record.created_by], ["Created at", new Date(record.created_at).toLocaleString("en-US")],
             ["Updated by", record.updated_by], ["Version", record.version],
           ]} /></section>
+          <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
         </>}
         {tab === "Resumes" && <section className="company-record-section"><h3>Resume</h3><CandidateFile file={record.resume_file} /></section>}
         {tab === "Skills" && <section className="company-record-section"><h3>Skills</h3><CandidateFieldList values={[["Primary skills", record.primary_skills], ["Secondary skills", record.secondary_skills]]} /></section>}

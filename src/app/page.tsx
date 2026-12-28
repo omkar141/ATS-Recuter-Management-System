@@ -10,25 +10,38 @@ export const instant = false;
 
 export default async function Home() {
   const requestHeaders = await headers();
+  let session: Awaited<ReturnType<typeof auth.api.getSession>> = null;
+  let databaseUnavailable = false;
   if (authConfigurationReady()) {
-    const session = await auth.api.getSession({ headers: requestHeaders });
-    if (session) {
-      return (
-        <AtsWorkspace
-          user={{
-            id: session.user.id,
-            name: session.user.name,
-            email: session.user.email,
-            role: session.user.role ?? "user",
-          }}
-        />
-      );
+    try {
+      session = await auth.api.getSession({ headers: requestHeaders });
+    } catch (error) {
+      databaseUnavailable = true;
+      console.error("Database session lookup failed on /.", error instanceof Error ? error.message : "UnknownError");
     }
+  }
+
+  if (session) {
+    return (
+      <AtsWorkspace
+        user={{
+          id: session.user.id,
+          name: session.user.name,
+          email: session.user.email,
+          role: session.user.role ?? "user",
+        }}
+      />
+    );
   }
 
   if (demoLoginEnabled()) {
     const demoUser = await getDemoUser();
     if (demoUser) return <AtsWorkspace user={demoUser} demoMode />;
+  }
+
+  if (databaseUnavailable) {
+    if (demoLoginEnabled()) redirect("/login");
+    return <AuthConfigurationNotice databaseUnavailable />;
   }
 
   if (!authConfigurationReady() && !demoLoginEnabled()) return <AuthConfigurationNotice />;

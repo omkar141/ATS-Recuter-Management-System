@@ -42,13 +42,18 @@ function databasePoolOptions() {
 
 const pool = createPool(databasePoolOptions());
 
+const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
+const devTrustedOrigins = process.env.NODE_ENV !== "production"
+  ? ["http://localhost:3000", "http://127.0.0.1:3000"]
+  : [];
+
 export const auth = betterAuth({
   appName: "StaffFlow ATS",
-  baseURL: process.env.BETTER_AUTH_URL ?? "http://localhost:3000",
+  baseURL,
   basePath: "/api/auth",
   secret: process.env.BETTER_AUTH_SECRET ?? "local-only-secret-configure-before-deployment",
   database: pool,
-  trustedOrigins: [process.env.BETTER_AUTH_URL ?? "http://localhost:3000"],
+  trustedOrigins: [...new Set([baseURL, ...devTrustedOrigins])],
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,

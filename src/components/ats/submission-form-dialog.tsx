@@ -2,8 +2,11 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { LoaderCircle, Upload, X } from "lucide-react";
-import { ApiError, getSubmissionLookups, uploadDocument } from "@/lib/ats-api";
-import type { RecordFile, SubmissionRecord } from "@/lib/ats-data";
+import { ApiError, getMasterData, getSubmissionLookups, uploadDocument } from "@/lib/ats-api";
+import type { CustomFieldValues, FormConfig, MasterDataOption, RecordFile, SubmissionRecord } from "@/lib/ats-data";
+import { fieldLabel, fieldRule, isFieldHidden, isFieldReadOnly, isFieldRequired } from "@/lib/form-config-utils";
+import { ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type SubmissionData = Record<string, unknown>;
 
@@ -35,16 +38,22 @@ function text(value: unknown) {
 
 export function SubmissionFormDialog({
   initialRecord,
+  userRole = "user",
+  formConfig,
   onCancel,
   onSave,
   onSaved,
 }: {
   initialRecord?: SubmissionRecord;
+  userRole?: string;
+  formConfig?: FormConfig;
   onCancel: () => void;
-  onSave: (input: { data: SubmissionData; draft: boolean; version?: number }) => Promise<SubmissionRecord>;
+  onSave: (input: { data: SubmissionData; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<SubmissionRecord>;
   onSaved: (record: SubmissionRecord) => void;
 }) {
   const [data, setData] = useState<SubmissionData>(() => formValues(initialRecord));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(initialRecord?.custom_fields ?? {}) }));
+  const [masterData, setMasterData] = useState<Record<string, MasterDataOption[]>>({});
   const [lookups, setLookups] = useState<Awaited<ReturnType<typeof getSubmissionLookups>> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
@@ -53,8 +62,8 @@ export function SubmissionFormDialog({
 
   useEffect(() => {
     let active = true;
-    getSubmissionLookups()
-      .then((result) => { if (active) setLookups(result); })
+    Promise.all([getSubmissionLookups(), getMasterData()])
+      .then(([result, options]) => { if (active) { setLookups(result); setMasterData(options); } })
       .catch((cause: unknown) => { if (active) setSaveError(cause instanceof Error ? cause.message : "Could not load submission lookups."); });
     return () => { active = false; };
   }, []);
@@ -90,7 +99,7 @@ export function SubmissionFormDialog({
     setErrors({});
     setSaveError("");
     try {
-      const saved = await onSave({ data, draft, ...(initialRecord ? { version: initialRecord.version } : {}) });
+      const saved = await onSave({ data, draft, custom_fields: customFields, ...(initialRecord ? { version: initialRecord.version } : {}) });
       onSaved(saved);
     } catch (cause) {
       if (cause instanceof ApiError) {
@@ -107,18 +116,27 @@ export function SubmissionFormDialog({
   const resumeFile = data.resume_file !== null && typeof data.resume_file === "object" && "name" in data.resume_file
     ? data.resume_file as RecordFile
     : null;
-  const textField = (key: string, label: string, type = "text") => <label className="company-form-field" key={key}>
-    <span>{label}</span>
-    <input type={type} value={text(data[key])} onChange={(event) => setValue(key, type === "number" ? event.target.value ? Number(event.target.value) : null : event.target.value)} />
-    {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
-  </label>;
-  const selectField = (key: string, label: string, options: string[], required = false) => <label className="company-form-field" key={key}>
-    <span>{label}{required && <> <b>*</b></>}</span>
-    <select required={required} value={text(data[key])} onChange={(event) => setValue(key, event.target.value)}>
-      <option value="">Select…</option>{options.map((option) => <option key={option}>{option}</option>)}
-    </select>
-    {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
-  </label>;
+  const textField = (key: string, label: string, type = "text") => {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole)) return null;
+    return <label className="company-form-field" key={key}>
+      <span>{fieldLabel(rule, label)}{isFieldRequired(rule, false) && <> <b>*</b></>}</span>
+      <input type={type} disabled={isFieldReadOnly(rule, userRole)} value={text(data[key])} placeholder={rule?.placeholder || undefined} onChange={(event) => setValue(key, type === "number" ? event.target.value ? Number(event.target.value) : null : event.target.value)} />
+      {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
+    </label>;
+  };
+  const selectField = (key: string, label: string, options: string[], required = false) => {
+    const rule = fieldRule(formConfig, key);
+    if (isFieldHidden(rule, userRole)) return null;
+    const req = isFieldRequired(rule, required);
+    return <label className="company-form-field" key={key}>
+      <span>{fieldLabel(rule, label)}{req && <> <b>*</b></>}</span>
+      <select required={req} disabled={isFieldReadOnly(rule, userRole)} value={text(data[key])} onChange={(event) => setValue(key, event.target.value)}>
+        <option value="">Select…</option>{options.map((option) => <option key={option}>{option}</option>)}
+      </select>
+      {errors[key] && <small className="field-error" role="alert">{errors[key]}</small>}
+    </label>;
+  };
 
   return <div className="modal-backdrop company-form-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !isSaving) onCancel(); }}>
     <section className="company-form-dialog" role="dialog" aria-modal="true" aria-labelledby="submission-form-heading">
@@ -154,13 +172,23 @@ export function SubmissionFormDialog({
           {textField("rtr_at", "RTR date", "datetime-local")}
           {selectField("submit_mode", "Submission method", ["Email", "VMS", "Portal"])}
           <label className="company-form-field"><span>Client contact <b>*</b></span><select required value={text(data.client_contact_id)} onChange={(event) => setValue("client_contact_id", event.target.value)}><option value="">Select contact…</option>{contactOptions.map((item) => <option key={item.id} value={item.id}>{item.name}{item.email ? ` · ${item.email}` : ""}</option>)}</select>{errors.client_contact_id && <small className="field-error">{errors.client_contact_id}</small>}</label>
-          <label className="company-form-field"><span>Consent given</span><select value={data.consent_given === true ? "true" : data.consent_given === false ? "false" : ""} onChange={(event) => setValue("consent_given", event.target.value === "" ? null : event.target.value === "true")}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
+          <div className="company-form-field">
+            <ToggleSwitch label={fieldLabel(fieldRule(formConfig, "consent_given"), "Consent given")} checked={data.consent_given === true} onChange={(next) => setValue("consent_given", next)} />
+          </div>
           {textField("tech_rating", "Technical rating (0–5)", "number")}{textField("comm_rating", "Communication rating (0–5)", "number")}
           {selectField("stage", "Workflow stage", ["Draft", "Pending Approval", "Approved", "Submitted", "Interviewing", "Rejected", "Withdrawn", "Placed"], true)}
           {textField("next_follow_up", "Next follow-up", "datetime-local")}
         </div>
           <label className="company-form-field"><span>Screening notes</span><textarea value={text(data.screening_notes)} maxLength={20000} onChange={(event) => setValue("screening_notes", event.target.value)} /></label>
         </details>
+        <CustomFieldsSection
+          formConfig={formConfig}
+          userRole={userRole}
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={isSaving}>Cancel</button><span />
           <button type="submit" value="draft" formNoValidate className="secondary-button" disabled={isSaving || uploading}>{isSaving && <LoaderCircle className="spin" size={15} />}Save draft</button>

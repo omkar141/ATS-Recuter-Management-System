@@ -58,7 +58,7 @@ test("rejects an outdated offer version without writing changes", async () => {
     rollback: async () => {},
     release: () => {},
     execute: async (sql) => {
-      if (sql.startsWith("SELECT * FROM ats_offers")) return [[{ version: 2 }], []];
+      if (sql.includes("FROM ats_offers") && sql.includes("FOR UPDATE")) return [[{ version: 2, custom_fields: null }], []];
       writeCount += 1;
       return [{ affectedRows: 1 }, []];
     },

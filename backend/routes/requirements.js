@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Requirements";
 const fields = [
@@ -218,7 +219,7 @@ async function validateReferences(connection, data, recruiters, recordId, active
 async function readRequirement(connection, id) {
   const [rows] = await connection.execute(
     `SELECT r.id, r.module, r.name, r.detail, r.email, r.status AS record_status, r.owner,
-      r.created_by, r.created_at AS record_created_at, r.updated_at AS updated,
+      r.created_by, r.custom_fields, r.created_at AS record_created_at, r.updated_at AS updated,
       q.*, COALESCE(u.name, q.updated_by) AS updated_by,
       client.name AS client_name, end_client.name AS end_client_name, vendor.name AS vendor_name
      FROM ats_records r JOIN ats_requirements q ON q.record_id = r.id
@@ -244,6 +245,7 @@ async function readRequirement(connection, id) {
   requirement.status = requirement.record_status;
   requirement.is_draft = Boolean(requirement.is_draft);
   requirement.local_only = Boolean(requirement.local_only);
+  requirement.custom_fields = parseCustomFields(requirement.custom_fields);
   requirement.name = requirement.title || requirement.name;
   requirement.detail = [requirement.client_name, requirement.city, requirement.state, requirement.work_mode, `${requirement.openings} opening${requirement.openings === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
   return requirement;
@@ -299,8 +301,24 @@ export function createRequirementsRouter(pool, requireSession) {
     const body = req.body ?? {};
     const data = isObject(body.data) ? { ...body.data } : {};
     const draft = body.draft === true;
+    const formConfig = await loadFormConfig(pool, moduleName);
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data,
+      customFields: body.custom_fields,
+      userRole: req.session.user.role,
+    });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
     const { errors, recruiters } = validateRequirement(data, body.recruiters ?? [], draft);
-    if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
+    const mergedErrors = { ...errors, ...dynamicCheck.errors };
+    if (Object.keys(mergedErrors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: mergedErrors });
 
     const sessionUser = req.session.user;
     const id = randomUUID();
@@ -323,6 +341,7 @@ export function createRequirementsRouter(pool, requireSession) {
         [id, ...values.map(([, value]) => value), 1, draft, sessionUser.id],
       );
       await persistRecruiters(connection, id, recruiters);
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id,
         module: moduleName,
@@ -344,14 +363,33 @@ export function createRequirementsRouter(pool, requireSession) {
     const { errors, recruiters } = validateRequirement(data, body.recruiters ?? [], draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const sessionUser = req.session.user;
+    const formConfig = await loadFormConfig(pool, moduleName);
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
-        "SELECT * FROM ats_requirements WHERE record_id = ? LIMIT 1 FOR UPDATE",
+        "SELECT q.*, r.custom_fields FROM ats_requirements q JOIN ats_records r ON r.id = q.record_id WHERE q.record_id = ? LIMIT 1 FOR UPDATE",
         [req.params.id],
       );
       if (!rows.length) return { missing: true };
       const existing = rows[0];
       if (Number(body.version) !== existing.version) return { conflict: true };
+      const previousCustom = parseCustomFields(existing.custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data,
+        customFields: body.custom_fields,
+        previousData: existing,
+        previousCustomFields: previousCustom,
+        userRole: sessionUser.role,
+      });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data,
+        customFields: permitted.customFields,
+        userRole: sessionUser.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceErrors: dynamicCheck.errors };
       const referenceErrors = await validateReferences(connection, data, recruiters, req.params.id, !draft);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       const values = requirementFields(data, sessionUser.id, draft);
@@ -369,6 +407,7 @@ export function createRequirementsRouter(pool, requireSession) {
         [title, detail, draft ? "Draft" : data.status || "Active", sessionUser.name, req.params.id],
       );
       await persistRecruiters(connection, req.params.id, recruiters);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: req.params.id,
         module: moduleName,

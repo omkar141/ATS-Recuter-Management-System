@@ -25,7 +25,11 @@ export function SignInForm() {
       });
 
       if (result.error) {
-        setErrorMessage("Email or password is incorrect, or this account is inactive.");
+        setErrorMessage(
+          result.error.status === 403
+            ? "Sign-in was blocked by the server origin policy. Try opening the app via http://localhost:3000."
+            : "Email or password is incorrect, or this account is inactive.",
+        );
         setIsSubmitting(false);
         return;
       }

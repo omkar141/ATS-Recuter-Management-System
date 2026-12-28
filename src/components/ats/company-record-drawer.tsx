@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { Building2, Pencil, X } from "lucide-react";
 import { ApiError, downloadDocument, getRecordActivity } from "@/lib/ats-api";
-import type { CompanyRecord, RecordActivity, RecordFile } from "@/lib/ats-data";
+import type { CompanyRecord, FormConfig, RecordActivity, RecordFile } from "@/lib/ats-data";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 type CompanyTab = "Overview" | "Locations" | "Contacts" | "Contracts" | "Activity";
 
@@ -82,10 +83,14 @@ function CompanyFieldList({ record, fields }: { record: CompanyRecord; fields: A
 
 export function CompanyRecordDrawer({
   record,
+  formConfig,
+  userRole = "user",
   onClose,
   onEdit,
 }: {
   record: CompanyRecord;
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -126,6 +131,7 @@ export function CompanyRecordDrawer({
             <div><dt>Created by</dt><dd>{record.created_by}</dd></div><div><dt>Created at</dt><dd>{new Date(record.created_at).toLocaleString()}</dd></div>
             <div><dt>Updated by</dt><dd>{record.updated_by}</dd></div><div><dt>Version</dt><dd>{record.version}</dd></div>
           </dl></section>
+          <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
         </>}
         {tab === "Locations" && <section className="company-record-section"><h3>Locations</h3>{record.repeats.locations.length ? record.repeats.locations.map((location, index) => <article className="company-repeat-view" key={location.id ?? index}><strong>Location {index + 1}</strong><p>{[location.address, location.city, location.state, location.zip, location.country].filter(Boolean).join(", ") || "No location details"}</p></article>) : <p className="company-empty-state">No additional locations.</p>}</section>}
         {tab === "Contacts" && <section className="company-record-section"><h3>Contacts</h3>{record.repeats.contacts.length ? record.repeats.contacts.map((contact, index) => <article className="company-repeat-view" key={contact.id ?? index}><strong>{contact.name || `Contact ${index + 1}`}{contact.primary_contact ? " · Primary" : ""}</strong><p>{[contact.title, contact.role].filter(Boolean).join(" · ")}</p><p>{[contact.email, contact.phone, contact.extension].filter(Boolean).join(" · ")}</p>{contact.linkedin_url && <a href={contact.linkedin_url} target="_blank" rel="noreferrer">{contact.linkedin_url}</a>}</article>) : <p className="company-empty-state">No contacts saved.</p>}</section>}

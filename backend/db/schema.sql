@@ -7,10 +7,20 @@ CREATE TABLE IF NOT EXISTS ats_records (
   status VARCHAR(100) NOT NULL DEFAULT 'New',
   owner VARCHAR(100) NOT NULL,
   created_by VARCHAR(36) NOT NULL,
+  custom_fields JSON NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   INDEX idx_ats_records_module_updated (module, updated_at),
   INDEX idx_ats_records_created_by (created_by)
+);
+
+CREATE TABLE IF NOT EXISTS ats_form_configs (
+  module VARCHAR(64) NOT NULL PRIMARY KEY,
+  config JSON NOT NULL,
+  version INT UNSIGNED NOT NULL DEFAULT 1,
+  updated_by VARCHAR(255) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 );
 
 CREATE TABLE IF NOT EXISTS ats_record_activity (
@@ -501,7 +511,7 @@ CREATE TABLE IF NOT EXISTS ats_placements (
 
 CREATE TABLE IF NOT EXISTS ats_bench_profiles (
   record_id CHAR(36) NOT NULL PRIMARY KEY,
-  candidate_id CHAR(36) NOT NULL,
+  candidate_id CHAR(36) NULL,
   bench_start_date DATE NOT NULL,
   skills TEXT NULL,
   work_auth VARCHAR(50) NULL,

@@ -19,6 +19,7 @@ import {
   isInterviewRecord,
   isOfferRecord,
   isWithinReportPeriod,
+  parseUpdatedDate,
   REPORT_PERIODS,
   type AnalyticsData,
   type AnalyticsModule,
@@ -75,7 +76,11 @@ export function ReportsPage({
       if (ownerFilter !== "all" && row.owner !== ownerFilter) return false;
       if (!query) return true;
       return `${row.id} ${row.module} ${row.name} ${row.detail} ${row.status} ${row.owner}`.toLowerCase().includes(query);
-    }).sort((a, b) => b.updated.localeCompare(a.updated));
+    }).sort((a, b) => {
+      const aTime = parseUpdatedDate(a.updated)?.getTime() ?? 0;
+      const bTime = parseUpdatedDate(b.updated)?.getTime() ?? 0;
+      return bTime - aTime;
+    });
   }, [periodRows, moduleFilter, statusFilter, ownerFilter, search]);
 
   const submissions = periodRows.filter((row) => row.module === "Submissions");

@@ -1,4 +1,4 @@
-import type { BenchRecord, CandidateRecord, CompanyEntityType, CompanyRecord, H1BRecord, HotlistRecord, InterviewRecord, MasterDataOption, OfferRecord, PlacementRecord, RecordActivity, RecordRow, RequirementRecord, RequirementRecruiter, SectionId, SubmissionRecord } from "@/lib/ats-data";
+import type { BenchRecord, CandidateRecord, CompanyEntityType, CompanyRecord, CustomFieldValues, FormConfig, FormFieldConfig, H1BRecord, HotlistRecord, InterviewRecord, MasterDataOption, OfferRecord, PlacementRecord, RecordActivity, RecordRow, RequirementRecord, RequirementRecruiter, SectionId, SubmissionRecord } from "@/lib/ats-data";
 
 type NewRecord = {
   module: SectionId;
@@ -84,6 +84,7 @@ export function createCompany(input: {
   data: Record<string, unknown>;
   repeats: CompanyRecord["repeats"];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<CompanyRecord>("/companies", {
     method: "POST",
@@ -97,6 +98,7 @@ export function updateCompany(id: string, input: {
   data: Record<string, unknown>;
   repeats: CompanyRecord["repeats"];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<CompanyRecord>(`/companies/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -119,6 +121,7 @@ export function createCandidate(input: {
   data: Record<string, unknown>;
   repeats: CandidateRecord["repeats"];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<CandidateRecord>("/candidates", {
     method: "POST",
@@ -131,6 +134,7 @@ export function updateCandidate(id: string, input: {
   data: Record<string, unknown>;
   repeats: CandidateRecord["repeats"];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<CandidateRecord>(`/candidates/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -153,6 +157,7 @@ export function createRequirement(input: {
   data: Record<string, unknown>;
   recruiters: RequirementRecruiter[];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<RequirementRecord>("/requirements", {
     method: "POST",
@@ -165,6 +170,7 @@ export function updateRequirement(id: string, input: {
   data: Record<string, unknown>;
   recruiters: RequirementRecruiter[];
   draft: boolean;
+  custom_fields?: CustomFieldValues;
 }) {
   return request<RequirementRecord>(`/requirements/${encodeURIComponent(id)}`, {
     method: "PATCH",
@@ -194,14 +200,14 @@ export function getSubmissionLookups() {
   }>("/submissions/lookups");
 }
 
-export function createSubmission(input: { data: Record<string, unknown>; draft: boolean }) {
+export function createSubmission(input: { data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<SubmissionRecord>("/submissions", {
     method: "POST",
     body: JSON.stringify(input),
   });
 }
 
-export function updateSubmission(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean }) {
+export function updateSubmission(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<SubmissionRecord>(`/submissions/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
@@ -219,11 +225,11 @@ export function getInterviewLookups() {
   }>("/interviews/lookups");
 }
 
-export function createInterview(input: { data: Record<string, unknown>; draft: boolean }) {
+export function createInterview(input: { data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<InterviewRecord>("/interviews", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function updateInterview(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean }) {
+export function updateInterview(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<InterviewRecord>(`/interviews/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
@@ -235,11 +241,11 @@ export function getOfferLookups() {
   return request<{ submissions: Array<{ id: string; name: string; stage: string }> }>("/offers/lookups");
 }
 
-export function createOffer(input: { data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean }) {
+export function createOffer(input: { data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<OfferRecord>("/offers", { method: "POST", body: JSON.stringify({ ...input, data: { ...input.data, onboarding: input.onboarding } }) });
 }
 
-export function updateOffer(id: string, input: { version: number; data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean }) {
+export function updateOffer(id: string, input: { version: number; data: Record<string, unknown>; onboarding: OfferRecord["onboarding"]; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<OfferRecord>(`/offers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ ...input, data: { ...input.data, onboarding: input.onboarding } }) });
 }
 
@@ -272,11 +278,11 @@ export function getBenchLookups() {
   }>("/bench/lookups");
 }
 
-export function createBench(input: { data: Record<string, unknown>; draft: boolean }) {
+export function createBench(input: { data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<BenchRecord>("/bench", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function updateBench(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean }) {
+export function updateBench(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<BenchRecord>(`/bench/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
@@ -288,11 +294,11 @@ export function getHotlistLookups() {
   return request<{ candidates: Array<{ id: string; name: string; skills: string | null; work_auth: string | null; city: string | null; state: string | null; consent_given: boolean | null; do_not_contact: boolean }> }>("/hotlists/lookups");
 }
 
-export function createHotlist(input: { data: Record<string, unknown>; draft: boolean }) {
+export function createHotlist(input: { data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<HotlistRecord>("/hotlists", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function updateHotlist(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean }) {
+export function updateHotlist(id: string, input: { version: number; data: Record<string, unknown>; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<HotlistRecord>(`/hotlists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
@@ -309,11 +315,11 @@ export function getH1BLookups() {
   }>("/h1b/lookups");
 }
 
-export function createH1B(input: { data: Record<string, unknown>; documents: H1BRecord["documents"]; costs: H1BRecord["costs"]; draft: boolean }) {
+export function createH1B(input: { data: Record<string, unknown>; documents: H1BRecord["documents"]; costs: H1BRecord["costs"]; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<H1BRecord>("/h1b", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function updateH1B(id: string, input: { version: number; data: Record<string, unknown>; documents: H1BRecord["documents"]; costs: H1BRecord["costs"]; draft: boolean }) {
+export function updateH1B(id: string, input: { version: number; data: Record<string, unknown>; documents: H1BRecord["documents"]; costs: H1BRecord["costs"]; draft: boolean; custom_fields?: CustomFieldValues }) {
   return request<H1BRecord>(`/h1b/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
 
@@ -339,6 +345,27 @@ export function updateMasterData(id: string, changes: { label?: string; position
   return request<void>(`/master-data/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(changes),
+  });
+}
+
+export function getFormConfigs() {
+  return request<Record<string, FormConfig>>("/form-configs");
+}
+
+export function getFormConfig(moduleName: string) {
+  return request<FormConfig>(`/form-configs/${encodeURIComponent(moduleName)}`);
+}
+
+export function saveFormConfig(moduleName: string, fields: FormFieldConfig[]) {
+  return request<FormConfig>(`/form-configs/${encodeURIComponent(moduleName)}`, {
+    method: "PUT",
+    body: JSON.stringify({ fields }),
+  });
+}
+
+export function resetFormConfig(moduleName: string) {
+  return request<FormConfig>(`/form-configs/${encodeURIComponent(moduleName)}/reset`, {
+    method: "POST",
   });
 }
 

@@ -2,8 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
-import { ApiError, getH1BLookups, uploadDocument } from "@/lib/ats-api";
-import type { H1BCost, H1BDocument, H1BRecord } from "@/lib/ats-data";
+import { ApiError, getH1BLookups, getMasterData, uploadDocument } from "@/lib/ats-api";
+import type { CustomFieldValues, FormConfig, H1BCost, H1BDocument, H1BRecord, MasterDataOption } from "@/lib/ats-data";
+import { ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type H1BData = Record<string, unknown> & { personal: Record<string, string> };
 
@@ -59,17 +61,21 @@ function text(value: unknown) {
 export function H1BFormDialog({
   initialRecord,
   userId,
+  formConfig,
   onCancel,
   onSave,
   onSaved,
 }: {
   initialRecord?: H1BRecord;
   userId: string;
+  formConfig?: FormConfig;
   onCancel: () => void;
-  onSave: (input: { data: H1BData; documents: H1BDocument[]; costs: H1BCost[]; draft: boolean; version?: number }) => Promise<H1BRecord>;
+  onSave: (input: { data: H1BData; documents: H1BDocument[]; costs: H1BCost[]; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<H1BRecord>;
   onSaved: (record: H1BRecord) => void;
 }) {
   const [data, setData] = useState<H1BData>(() => initialData(initialRecord));
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(initialRecord?.custom_fields ?? {}) }));
+  const [masterData, setMasterData] = useState<Record<string, MasterDataOption[]>>({});
   const [personal, setPersonal] = useState({ date_of_birth: "", passport_no: "", ssn: "" });
   const [documents, setDocuments] = useState<H1BDocument[]>(() => initialRecord?.documents ?? []);
   const [costs, setCosts] = useState<H1BCost[]>(() => initialRecord?.costs ?? []);
@@ -80,8 +86,8 @@ export function H1BFormDialog({
 
   useEffect(() => {
     let active = true;
-    getH1BLookups()
-      .then((result) => { if (active) setLookups(result); })
+    Promise.all([getH1BLookups(), getMasterData()])
+      .then(([result, options]) => { if (active) { setLookups(result); setMasterData(options); } })
       .catch((cause: unknown) => { if (active) setSaveError(cause instanceof Error ? cause.message : "Could not load H1B lookups."); });
     return () => { active = false; };
   }, []);
@@ -121,11 +127,15 @@ export function H1BFormDialog({
     setErrors({});
     try {
       const suppliedPersonal = Object.fromEntries(Object.entries(personal).filter(([, value]) => value.trim()));
+      const normalizedData = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, v === "" ? null : v]),
+      ) as H1BData;
       const saved = await onSave({
-        data: { ...data, personal: suppliedPersonal },
+        data: { ...normalizedData, owner_id: normalizedData.owner_id || userId, personal: suppliedPersonal },
         documents,
         costs,
         draft,
+        custom_fields: customFields,
         ...(initialRecord ? { version: initialRecord.version } : {}),
       });
       onSaved(saved);
@@ -160,7 +170,15 @@ export function H1BFormDialog({
           <label className="company-form-field"><span>Stage *</span><select required value={text(data.stage)} onChange={(event) => setValue("stage", event.target.value)}>{["Draft", "Lead", "Intake", "LCA", "Petition", "RFE", "Approved", "Joining", "Joined", "On Hold", "Denied", "Dropped", "Closed"].map((item) => <option key={item}>{item}</option>)}</select></label>
           <label className="company-form-field"><span>LCA status</span><select value={text(data.lca_status)} onChange={(event) => setValue("lca_status", event.target.value || null)}><option value="">Select…</option>{["Draft", "Filed", "Certified", "Denied"].map((item) => <option key={item}>{item}</option>)}</select></label>
           <label className="company-form-field"><span>Decision</span><select value={text(data.decision)} onChange={(event) => setValue("decision", event.target.value || null)}><option value="">Select…</option>{["Pending", "Approved", "Denied", "RFE"].map((item) => <option key={item}>{item}</option>)}</select></label>
-          {(["in_us", "premium", "counsel_confirmed"] as const).map((key) => <label className="company-form-field" key={key}><span>{key.replaceAll("_", " ")}</span><select value={data[key] === true ? "true" : data[key] === false ? "false" : ""} onChange={(event) => setValue(key, event.target.value === "" ? null : event.target.value === "true")}><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>)}
+          {(["in_us", "premium", "counsel_confirmed"] as const).map((key) => (
+            <div className="company-form-field" key={key}>
+              <ToggleSwitch
+                label={key === "in_us" ? "Currently in US" : key === "premium" ? "Premium processing" : "Counsel confirmed"}
+                checked={data[key] === true}
+                onChange={(next) => setValue(key, next)}
+              />
+            </div>
+          ))}
           {field("next_action", "Next action")}{field("next_action_due", "Next action due", "date")}
         </div>
           <label className="company-form-field"><span>RFE notes</span><textarea value={text(data.rfe_notes)} onChange={(event) => setValue("rfe_notes", event.target.value)} /></label>
@@ -187,6 +205,14 @@ export function H1BFormDialog({
           </div><button type="button" className="text-button" onClick={() => setCosts((current) => current.filter((_, i) => i !== index))}>Remove cost</button></div>)}
           <button type="button" className="secondary-button company-add-row" onClick={() => setCosts((current) => [...current, { type: "Filing", amount: 0, paid_by: null, paid_date: null }])}><Plus size={14} />Add cost</button>
         </details>
+        <CustomFieldsSection
+          formConfig={formConfig}
+          userRole="admin"
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel}>Cancel</button><span />
           <button type="submit" value="draft" formNoValidate className="secondary-button" disabled={isSaving}>{isSaving && <LoaderCircle className="spin" size={15} />}Save draft</button>

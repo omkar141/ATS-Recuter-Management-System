@@ -30,6 +30,49 @@ export type SectionId =
   | "Reports"
   | "Admin";
 
+export type FormFieldType =
+  | "text"
+  | "textarea"
+  | "number"
+  | "date"
+  | "select"
+  | "multiselect"
+  | "toggle"
+  | "email"
+  | "url"
+  | "phone"
+  | "password";
+
+export type FormFieldConfig = {
+  key: string;
+  label: string;
+  section: string;
+  type: FormFieldType;
+  builtIn: boolean;
+  order: number;
+  visible: boolean;
+  required: boolean;
+  allowSpecialChars: boolean;
+  minLength: number | null;
+  maxLength: number | null;
+  pattern: string;
+  patternMessage: string;
+  placeholder: string;
+  helpText: string;
+  readOnlyRoles: string[];
+  hiddenRoles: string[];
+  optionsSource: string | null;
+  options: string[];
+};
+
+export type FormConfig = {
+  module: string;
+  version: number;
+  fields: FormFieldConfig[];
+};
+
+export type CustomFieldValues = Record<string, unknown>;
+
 export type RecordRow = {
   id: string;
   name: string;
@@ -39,6 +82,7 @@ export type RecordRow = {
   owner: string;
   updated: string;
   entity_type?: CompanyEntityType;
+  custom_fields?: CustomFieldValues;
 };
 
 export type RecordActivity = {
@@ -439,6 +483,7 @@ export type BenchRecord = RecordRow & {
   bench_status: string;
   notes: string | null;
   version: number;
+  is_draft?: boolean;
 };
 
 export type HotlistRecord = RecordRow & {
@@ -476,7 +521,7 @@ export const sections: SectionConfig[] = [
     group: "Workspace",
     icon: ListTodo,
     description: "Tasks, follow-ups, and interviews that need your attention.",
-    action: "Add task",
+    action: "",
     columns: ["Task", "Related to", "Due", "Owner"],
     rows: [
       { id: "TSK-1042", name: "Send Java candidate shortlist", detail: "REQ-000124 · Northwind Systems", status: "Due today", owner: "You", updated: "Today, 9:15 AM" },

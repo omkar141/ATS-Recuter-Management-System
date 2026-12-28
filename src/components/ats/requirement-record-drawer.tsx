@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { isValidElement } from "react";
 import { BriefcaseBusiness, Pencil, X } from "lucide-react";
 import { downloadDocument, getRecordActivity } from "@/lib/ats-api";
-import type { RecordActivity, RecordFile, RequirementRecord } from "@/lib/ats-data";
+import type { FormConfig, RecordActivity, RecordFile, RequirementRecord } from "@/lib/ats-data";
+import { CustomFieldsView } from "@/components/ats/custom-fields-section";
 
 type RequirementTab = "Overview" | "Team" | "Activity";
 
@@ -45,10 +46,14 @@ function RequirementFile({ file }: { file: RecordFile | null }) {
 
 export function RequirementRecordDrawer({
   record,
+  formConfig,
+  userRole = "user",
   onClose,
   onEdit,
 }: {
   record: RequirementRecord;
+  formConfig?: FormConfig;
+  userRole?: string;
   onClose: () => void;
   onEdit: () => void;
 }) {
@@ -103,6 +108,7 @@ export function RequirementRecordDrawer({
             ["Created at", displayDate(record.created_at)], ["Updated by", record.updated_by],
             ["Version", record.version],
           ]} /></section>
+          <CustomFieldsView formConfig={formConfig} values={record.custom_fields} userRole={userRole} />
         </>}
         {tab === "Team" && <section className="company-record-section"><h3>Recruiter assignments</h3>
           <RecordFields rows={[

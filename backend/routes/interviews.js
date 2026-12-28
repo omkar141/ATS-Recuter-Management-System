@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Interviews & Offers";
 const fields = [
@@ -181,7 +182,7 @@ async function validateReferences(connection, data) {
 
 async function readInterview(connection, id) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.status AS record_status, r.owner, r.updated_at AS updated,
+    `SELECT r.id, r.module, r.name, r.detail, r.status AS record_status, r.owner, r.custom_fields, r.updated_at AS updated,
       i.*, s.name AS submission_name, COALESCE(u.name, i.updated_by) AS updated_by
      FROM ats_records r JOIN ats_interviews i ON i.record_id = r.id
      LEFT JOIN ats_records s ON s.id = i.submission_id
@@ -208,6 +209,7 @@ async function readInterview(connection, id) {
   record.send_invite = Boolean(record.send_invite);
   record.is_draft = Boolean(record.is_draft);
   record.version = Number(record.version);
+  record.custom_fields = parseCustomFields(record.custom_fields);
   delete record.record_status;
   return record;
 }
@@ -283,7 +285,22 @@ export function createInterviewsRouter(pool, requireSession) {
     const draft = req.body?.draft === true;
     data.status ??= "Scheduled";
     data.send_invite ??= false;
-    const errors = validateInterview(data, draft);
+    const formConfig = await loadFormConfig(pool, "Interviews");
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data,
+      customFields: req.body?.custom_fields,
+      userRole: req.session.user.role,
+    });
+    Object.assign(data, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
+    const errors = { ...validateInterview(data, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
@@ -291,6 +308,7 @@ export function createInterviewsRouter(pool, requireSession) {
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
       await insertInterview(connection, id, data, draft, user);
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id, module: moduleName, action: "created", actorId: user.id, actorName: user.name,
         changes: Object.fromEntries(fields.map((key) => [key, { from: null, to: data[key] ?? null }])),
@@ -309,15 +327,51 @@ export function createInterviewsRouter(pool, requireSession) {
     const errors = validateInterview(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
+    const formConfig = await loadFormConfig(pool, "Interviews");
     const result = await withTransaction(pool, async (connection) => {
-      const [rows] = await connection.execute("SELECT * FROM ats_interviews WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
+      const [rows] = await connection.execute("SELECT i.*, r.custom_fields FROM ats_interviews i JOIN ats_records r ON r.id = i.record_id WHERE i.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
       if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(rows[0].version)) return { conflict: true };
+      const previousCustom = parseCustomFields(rows[0].custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data,
+        customFields: req.body?.custom_fields,
+        previousData: rows[0],
+        previousCustomFields: previousCustom,
+        userRole: user.role,
+      });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data,
+        customFields: permitted.customFields,
+        userRole: user.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length) return { referenceErrors: dynamicCheck.errors };
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
+      const [existingPanel] = await connection.execute(
+        "SELECT name, email, title FROM ats_interview_panel WHERE interview_id = ? ORDER BY position",
+        [req.params.id],
+      );
+      const [existingFeedbackRows] = await connection.execute(
+        "SELECT tech_score, comm_score, fit_score, comments, result, next_step FROM ats_interview_feedback WHERE interview_id = ? LIMIT 1",
+        [req.params.id],
+      );
+      const previousState = {
+        ...rows[0],
+        interview_date: isoDate(rows[0].interview_date),
+        send_invite: Boolean(rows[0].send_invite),
+        panel: existingPanel,
+        ...(existingFeedbackRows[0] ?? {
+          tech_score: null, comm_score: null, fit_score: null, comments: null, result: null, next_step: null,
+        }),
+      };
       const changes = {};
       for (const key of [...fields, "panel", "tech_score", "comm_score", "fit_score", "comments", "result", "next_step"]) {
-        const previous = rows[0][key] ?? null;
+        const previous = previousState[key] ?? null;
         const next = data[key] ?? null;
         if (JSON.stringify(previous) !== JSON.stringify(next)) changes[key] = { from: previous, to: next };
       }
@@ -326,6 +380,7 @@ export function createInterviewsRouter(pool, requireSession) {
         [...fields.map((key) => dbValue(key, data[key])), draft, user.id, req.params.id],
       );
       await persistChildren(connection, req.params.id, data);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       await connection.execute(
         "UPDATE ats_records SET name = ?, detail = ?, status = ?, updated_at = CURRENT_TIMESTAMP(3) WHERE id = ?",
         [`Interview · Round ${data.round_no ?? "—"}`, `${data.type ?? "Interview"} · ${data.interview_date ?? ""} ${data.start_time ?? ""}`.trim(), draft ? "Draft" : data.status, req.params.id],

@@ -1,17 +1,22 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { LoaderCircle, Upload, X } from "lucide-react";
-import { ApiError, getInterviewLookups, getOfferLookups, uploadDocument } from "@/lib/ats-api";
-import type { InterviewRecord, OfferRecord, RecordFile } from "@/lib/ats-data";
+import { LoaderCircle, Plus, Upload, X } from "lucide-react";
+import { ApiError, getInterviewLookups, getMasterData, getOfferLookups, uploadDocument } from "@/lib/ats-api";
+import type { CustomFieldValues, FormConfig, InterviewRecord, MasterDataOption, OfferRecord, RecordFile } from "@/lib/ats-data";
+import { ToggleSwitch } from "@/components/ui/smart-controls";
+import { CustomFieldsSection } from "@/components/ats/custom-fields-section";
 
 type WorkflowData = Record<string, unknown>;
 type Props = {
   initialInterview?: InterviewRecord;
   initialOffer?: OfferRecord;
+  userRole?: string;
+  interviewFormConfig?: FormConfig;
+  offerFormConfig?: FormConfig;
   onCancel: () => void;
-  onSaveInterview: (input: { data: WorkflowData; draft: boolean; version?: number; }) => Promise<InterviewRecord>;
-  onSaveOffer: (input: { data: WorkflowData; onboarding: OfferRecord["onboarding"]; draft: boolean; version?: number; }) => Promise<OfferRecord>;
+  onSaveInterview: (input: { data: WorkflowData; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<InterviewRecord>;
+  onSaveOffer: (input: { data: WorkflowData; onboarding: OfferRecord["onboarding"]; draft: boolean; version?: number; custom_fields?: CustomFieldValues }) => Promise<OfferRecord>;
   onSavedInterview: (record: InterviewRecord) => void;
   onSavedOffer: (record: OfferRecord) => void;
 };
@@ -100,13 +105,19 @@ function toValues(record: InterviewRecord | OfferRecord | undefined, defaults: W
 }
 
 export function InterviewOfferFormDialog({
-  initialInterview, initialOffer, onCancel, onSaveInterview, onSaveOffer, onSavedInterview, onSavedOffer,
+  initialInterview, initialOffer, userRole = "user", interviewFormConfig, offerFormConfig, onCancel, onSaveInterview, onSaveOffer, onSavedInterview, onSavedOffer,
 }: Props) {
   const [kind, setKind] = useState<"interview" | "offer">(initialInterview ? "interview" : "offer");
   const existing = initialInterview ?? initialOffer;
   const [data, setData] = useState<WorkflowData>(() => toValues(existing, initialInterview ? interviewDefaults : offerDefaults));
-  const [panelText, setPanelText] = useState(initialInterview?.panel.map((member) => member.name).join("\n") ?? "");
-  const [onboardingText, setOnboardingText] = useState(initialOffer?.onboarding.map((item) => item.item).join("\n") ?? "");
+  const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(existing?.custom_fields ?? {}) }));
+  const [masterData, setMasterData] = useState<Record<string, MasterDataOption[]>>({});
+  const [panelMembers, setPanelMembers] = useState<Array<{ name: string; email?: string | null; title?: string | null }>>(
+    () => (initialInterview?.panel ?? []).map((member) => ({ name: member.name, email: member.email ?? "", title: member.title ?? "" })),
+  );
+  const [onboardingItems, setOnboardingItems] = useState<OfferRecord["onboarding"]>(
+    () => (initialOffer?.onboarding ?? []).map((item) => ({ ...item, status: item.status ?? "Pending" })),
+  );
   const [lookups, setLookups] = useState<{ submissions: Array<{ id: string; name: string }>; users: Array<{ id: string; name: string }> }>({ submissions: [], users: [] });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState("");
@@ -116,7 +127,8 @@ export function InterviewOfferFormDialog({
   useEffect(() => {
     let active = true;
     const load = kind === "interview" ? getInterviewLookups() : getOfferLookups().then((result) => ({ ...result, users: [] }));
-    load.then((result) => { if (active) setLookups(result); })
+    Promise.all([load, getMasterData()])
+      .then(([result, options]) => { if (active) { setLookups(result); setMasterData(options); } })
       .catch((cause: unknown) => { if (active) setSaveError(cause instanceof Error ? cause.message : "Could not load workflow lookups."); });
     return () => { active = false; };
   }, [kind]);
@@ -149,12 +161,16 @@ export function InterviewOfferFormDialog({
     setSaveError("");
     try {
       if (kind === "interview") {
-        const panel = panelText.split("\n").map((name) => name.trim()).filter(Boolean).map((name) => ({ name }));
-        const saved = await onSaveInterview({ data: { ...data, panel }, draft, ...(initialInterview ? { version: initialInterview.version } : {}) });
+        const panel = panelMembers
+          .filter((member) => member.name.trim())
+          .map((member) => ({ name: member.name.trim(), email: member.email?.trim() || null, title: member.title?.trim() || null }));
+        const saved = await onSaveInterview({ data: { ...data, panel }, draft, custom_fields: customFields, ...(initialInterview ? { version: initialInterview.version } : {}) });
         onSavedInterview(saved);
       } else {
-        const onboarding = onboardingText.split("\n").map((item) => item.trim()).filter(Boolean).map((item) => ({ item, status: "Pending" }));
-        const saved = await onSaveOffer({ data, onboarding, draft, ...(initialOffer ? { version: initialOffer.version } : {}) });
+        const onboarding = onboardingItems
+          .filter((item) => item.item.trim())
+          .map((item) => ({ ...item, item: item.item.trim(), status: item.status ?? "Pending" }));
+        const saved = await onSaveOffer({ data, onboarding, draft, custom_fields: customFields, ...(initialOffer ? { version: initialOffer.version } : {}) });
         onSavedOffer(saved);
       }
     } catch (cause) {
@@ -211,7 +227,29 @@ export function InterviewOfferFormDialog({
         }}><option value="interview">Interview</option><option value="offer">Offer</option></select></label>}
         <div className="company-form-grid">{fields.map(renderField)}</div>
         {kind === "interview" ? <>
-          <label className="company-form-field"><span>Panel members (one name per line)</span><textarea value={panelText} onChange={(event) => setPanelText(event.target.value)} /></label>
+          <details className="company-form-section" open>
+            <summary>Interview panel <span>{panelMembers.length} member{panelMembers.length === 1 ? "" : "s"}</span></summary>
+            <div className="company-repeat-list">
+              {panelMembers.map((member, index) => (
+                <div className="company-repeat-card" key={`panel-${index}`}>
+                  <div className="company-repeat-heading">
+                    <strong>Panel member {index + 1}</strong>
+                    <button type="button" className="icon-button" aria-label={`Remove panel member ${index + 1}`} onClick={() => setPanelMembers((current) => current.filter((_, i) => i !== index))}>
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <div className="company-form-grid">
+                    <label className="company-form-field"><span>Name <b>*</b></span><input value={member.name} onChange={(e) => setPanelMembers((c) => c.map((m, i) => i === index ? { ...m, name: e.target.value } : m))} /></label>
+                    <label className="company-form-field"><span>Title</span><input value={member.title ?? ""} onChange={(e) => setPanelMembers((c) => c.map((m, i) => i === index ? { ...m, title: e.target.value } : m))} /></label>
+                    <label className="company-form-field"><span>Email</span><input type="email" value={member.email ?? ""} onChange={(e) => setPanelMembers((c) => c.map((m, i) => i === index ? { ...m, email: e.target.value } : m))} /></label>
+                  </div>
+                </div>
+              ))}
+              <button type="button" className="secondary-button company-add-row" onClick={() => setPanelMembers((c) => [...c, { name: "", email: "", title: "" }])}>
+                <Plus size={14} /> Add panel member
+              </button>
+            </div>
+          </details>
           <label className="company-form-field"><span>Preparation notes</span><textarea value={stringify(data.prep_notes)} onChange={(event) => setValue("prep_notes", event.target.value)} /></label>
           {errors.panel && <small className="field-error">{errors.panel}</small>}
           {errors.interview_date && <small className="field-error">{errors.interview_date}</small>}
@@ -220,11 +258,36 @@ export function InterviewOfferFormDialog({
           {errors.dial_in && <small className="field-error">{errors.dial_in}</small>}
           {errors.location && <small className="field-error">{errors.location}</small>}
           {["comments", "next_step"].map((key) => <label className="company-form-field" key={key}><span>{key === "comments" ? "Feedback comments" : "Next step"}</span><textarea value={stringify(data[key])} onChange={(event) => setValue(key, event.target.value)} />{errors[key] && <small className="field-error">{errors[key]}</small>}</label>)}
-          <label className="company-form-field"><span>Calendar invite request recorded</span><select value={data.send_invite ? "true" : "false"} onChange={(event) => setValue("send_invite", event.target.value === "true")}><option value="false">No</option><option value="true">Yes</option></select></label>
+          <div className="company-form-field">
+            <ToggleSwitch label="Calendar invite request recorded" checked={data.send_invite === true} onChange={(next) => setValue("send_invite", next)} />
+          </div>
         </> : <>
           {fileLabel("offer_file", "Offer document")}
           {fileLabel("signed_file", "Signed document")}
-          <label className="company-form-field"><span>Onboarding checklist (one item per line)</span><textarea value={onboardingText} onChange={(event) => setOnboardingText(event.target.value)} /></label>
+          <details className="company-form-section" open>
+            <summary>Onboarding checklist <span>{onboardingItems.length} item{onboardingItems.length === 1 ? "" : "s"}</span></summary>
+            <div className="company-repeat-list">
+              {onboardingItems.map((entry, index) => (
+                <div className="company-repeat-card" key={entry.id ?? `onboard-${index}`}>
+                  <div className="company-repeat-heading">
+                    <strong>Item {index + 1}</strong>
+                    <button type="button" className="icon-button" aria-label={`Remove onboarding item ${index + 1}`} onClick={() => setOnboardingItems((current) => current.filter((_, i) => i !== index))}>
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <div className="company-form-grid">
+                    <label className="company-form-field"><span>Item <b>*</b></span><input value={entry.item} onChange={(e) => setOnboardingItems((c) => c.map((m, i) => i === index ? { ...m, item: e.target.value } : m))} /></label>
+                    <label className="company-form-field"><span>Status</span><select value={entry.status ?? "Pending"} onChange={(e) => setOnboardingItems((c) => c.map((m, i) => i === index ? { ...m, status: e.target.value } : m))}>{["Pending", "In Progress", "Completed", "Not Applicable"].map((s) => <option key={s}>{s}</option>)}</select></label>
+                    <label className="company-form-field"><span>Owner (email or ID)</span><input value={entry.owner ?? ""} onChange={(e) => setOnboardingItems((c) => c.map((m, i) => i === index ? { ...m, owner: e.target.value } : m))} /></label>
+                    <label className="company-form-field"><span>Due date</span><input type="date" value={entry.due_date ?? ""} onChange={(e) => setOnboardingItems((c) => c.map((m, i) => i === index ? { ...m, due_date: e.target.value || null } : m))} /></label>
+                  </div>
+                </div>
+              ))}
+              <button type="button" className="secondary-button company-add-row" onClick={() => setOnboardingItems((c) => [...c, { item: "", owner: "", due_date: null, status: "Pending" }])}>
+                <Plus size={14} /> Add checklist item
+              </button>
+            </div>
+          </details>
           <label className="company-form-field"><span>Benefits</span><textarea value={stringify(data.benefits)} onChange={(event) => setValue("benefits", event.target.value)} /></label>
           <label className="company-form-field"><span>Offer notes</span><textarea value={stringify(data.notes)} onChange={(event) => setValue("notes", event.target.value)} /></label>
           {errors.start_date && <small className="field-error">{errors.start_date}</small>}
@@ -233,6 +296,14 @@ export function InterviewOfferFormDialog({
           {errors.onboarding && <small className="field-error">{errors.onboarding}</small>}
           {errors.decline_reason && <label className="company-form-field"><span>Decline reason</span><textarea value={stringify(data.decline_reason)} onChange={(event) => setValue("decline_reason", event.target.value)} /></label>}
         </>}
+        <CustomFieldsSection
+          formConfig={kind === "interview" ? interviewFormConfig : offerFormConfig}
+          userRole={userRole}
+          masterData={masterData}
+          values={customFields}
+          errors={errors}
+          onChange={(key, value) => setCustomFields((current) => ({ ...current, [key]: value }))}
+        />
         {saveError && <p className="auth-form-error" role="alert">{saveError}</p>}
         <footer className="company-form-actions"><button type="button" className="secondary-button" onClick={onCancel} disabled={isSaving}>Cancel</button><span />
           <button type="submit" value="draft" formNoValidate className="secondary-button" disabled={isSaving || uploading}>{isSaving && <LoaderCircle className="spin" size={15} />}Save draft</button>

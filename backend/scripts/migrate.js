@@ -12,6 +12,21 @@ async function migrate() {
   for (const statement of statements) {
     await pool.query(statement);
   }
+
+  // Safe additive migrations for existing databases
+  const [customFieldCols] = await pool.query(
+    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ats_records' AND COLUMN_NAME = 'custom_fields'",
+  );
+  if (customFieldCols.length === 0) {
+    await pool.query("ALTER TABLE ats_records ADD COLUMN custom_fields JSON NULL AFTER created_by");
+  }
+  const [benchCols] = await pool.query(
+    "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ats_bench_profiles' AND COLUMN_NAME = 'candidate_id'",
+  );
+  if (benchCols.length > 0 && benchCols[0].IS_NULLABLE === "NO") {
+    await pool.query("ALTER TABLE ats_bench_profiles MODIFY COLUMN candidate_id CHAR(36) NULL");
+  }
+
   const masterData = JSON.parse(await fs.readFile(path.resolve(currentDirectory, "../db/master-data-seed.json"), "utf8"));
   for (const [listKey, values] of Object.entries(masterData)) {
     for (const [position, value] of values.entries()) {

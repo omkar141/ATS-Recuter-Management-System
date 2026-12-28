@@ -8,13 +8,17 @@ export async function createAuth(pool) {
     throw new Error("Set BETTER_AUTH_SECRET (32+ characters) and BETTER_AUTH_URL in .env before starting the API.");
   }
 
+  const devTrustedOrigins = process.env.NODE_ENV !== "production"
+    ? ["http://localhost:3000", "http://127.0.0.1:3000"]
+    : [];
+
   return betterAuth({
     appName: "StaffFlow ATS",
     baseURL,
     basePath: "/api/auth",
     secret,
     database: pool,
-    trustedOrigins: [baseURL],
+    trustedOrigins: [...new Set([baseURL, ...devTrustedOrigins])],
     emailAndPassword: {
       enabled: true,
       disableSignUp: true,

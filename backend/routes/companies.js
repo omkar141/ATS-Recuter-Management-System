@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
 
 const moduleName = "Clients & Vendors";
 const companyFields = [
@@ -296,7 +297,7 @@ async function saveRepeats(connection, companyId, repeats) {
 
 async function readCompany(connection, id) {
   const [rows] = await connection.execute(
-    `SELECT r.id, r.module, r.name, r.detail, r.email, r.status, r.owner, r.created_by, r.created_at, r.updated_at AS updated,
+    `SELECT r.id, r.module, r.name, r.detail, r.email, r.status, r.owner, r.created_by, r.custom_fields, r.created_at, r.updated_at AS updated,
       c.entity_type, c.dba, c.type, c.industry, c.website, c.tax_id, c.parent_id, c.owner_id, c.address, c.city,
       c.state, c.zip, c.country, c.payment_terms, c.billing_email, c.vms_name, c.vms_fee_pct, c.allowed_types,
       c.visa_restrictions, c.bg_check, c.drug_test, c.interview_process, c.submission_format, c.submission_limit,
@@ -311,6 +312,7 @@ async function readCompany(connection, id) {
   );
   if (rows.length === 0) return null;
   const record = redactCompany(rows[0]);
+  record.custom_fields = parseCustomFields(rows[0].custom_fields);
   record.repeats = await readRepeats(connection, id);
   return record;
 }
@@ -345,8 +347,24 @@ export function createCompaniesRouter(pool, requireSession) {
     }
     const payload = isObject(body.data) ? { ...body.data, repeats: body.repeats ?? {} } : {};
     const draft = body.draft === true;
+    const formConfig = await loadFormConfig(pool, moduleName);
+    const permitted = applyFieldPermissions({
+      config: formConfig,
+      data: payload,
+      customFields: body.custom_fields,
+      userRole: req.session.user.role,
+    });
+    Object.assign(payload, permitted.data);
+    const dynamicCheck = validateValuesAgainstFormConfig({
+      config: formConfig,
+      data: payload,
+      customFields: permitted.customFields,
+      userRole: req.session.user.role,
+      draft,
+    });
     const { errors, repeats } = validateCompany(payload, entityType, draft);
-    if (Object.keys(errors).length > 0) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
+    const mergedErrors = { ...errors, ...dynamicCheck.errors };
+    if (Object.keys(mergedErrors).length > 0) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: mergedErrors });
 
     const sessionUser = req.session.user;
     const ownerId = typeof payload.owner_id === "string" && payload.owner_id ? payload.owner_id : sessionUser.id;
@@ -374,6 +392,7 @@ export function createCompaniesRouter(pool, requireSession) {
         [id, entityType, draft, sessionUser.id, ...columns.map((key) => databaseValue(key, payload[key]))],
       );
       await saveRepeats(connection, id, repeats);
+      await persistCustomFields(connection, id, dynamicCheck.customFields);
       await insertRecordActivity(connection, {
         recordId: id,
         module: moduleName,
@@ -400,15 +419,34 @@ export function createCompaniesRouter(pool, requireSession) {
     if (Object.keys(errors).length > 0) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
 
     const sessionUser = req.session.user;
+    const formConfig = await loadFormConfig(pool, moduleName);
     const saved = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
-        "SELECT * FROM ats_companies WHERE record_id = ? LIMIT 1 FOR UPDATE",
+        "SELECT c.*, r.custom_fields FROM ats_companies c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? LIMIT 1 FOR UPDATE",
         [req.params.id],
       );
       if (rows.length === 0) return { missing: true };
       const existing = rows[0];
       if (Number(body.version) !== existing.version) return { conflict: true };
       if (existing.entity_type !== entityType) return { invalidType: true };
+      const previousCustom = parseCustomFields(existing.custom_fields);
+      const permitted = applyFieldPermissions({
+        config: formConfig,
+        data: payload,
+        customFields: body.custom_fields,
+        previousData: existing,
+        previousCustomFields: previousCustom,
+        userRole: sessionUser.role,
+      });
+      Object.assign(payload, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({
+        config: formConfig,
+        data: payload,
+        customFields: permitted.customFields,
+        userRole: sessionUser.role,
+        draft,
+      });
+      if (Object.keys(dynamicCheck.errors).length > 0) return { referenceErrors: dynamicCheck.errors };
       const referenceErrors = await validateCompanyReferences(connection, payload, repeats, req.params.id, false);
       if (Object.keys(referenceErrors).length > 0) return { referenceErrors };
 
@@ -425,13 +463,13 @@ export function createCompaniesRouter(pool, requireSession) {
             ? { from: maskTaxId(previous), to: maskTaxId(next) }
             : { from: previous, to: next };
         }
-        for (const section of Object.keys(repeatDefinitions)) {
-          if (JSON.stringify(existingRepeats[section]) !== JSON.stringify(repeats[section])) {
-            changes[`repeats.${section}`] = {
-              from: existingRepeats[section],
-              to: repeats[section],
-            };
-          }
+      }
+      for (const section of Object.keys(repeatDefinitions)) {
+        if (JSON.stringify(existingRepeats[section]) !== JSON.stringify(repeats[section])) {
+          changes[`repeats.${section}`] = {
+            from: existingRepeats[section],
+            to: repeats[section],
+          };
         }
       }
       if (Boolean(existing.is_draft) !== draft) changes.is_draft = { from: Boolean(existing.is_draft), to: draft };
@@ -453,6 +491,7 @@ export function createCompaniesRouter(pool, requireSession) {
         [payload.name?.trim() || "Draft company", mainDetail(payload), payload.status || existing.status, req.params.id],
       );
       await saveRepeats(connection, req.params.id, repeats);
+      await persistCustomFields(connection, req.params.id, dynamicCheck.customFields);
       if (Object.keys(changes).length > 0) {
         await insertRecordActivity(connection, {
           recordId: req.params.id,

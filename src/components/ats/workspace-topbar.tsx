@@ -8,7 +8,6 @@ import {
   ChevronDown,
   Menu,
   Moon,
-  Plus,
   Search,
   Sun,
 } from "lucide-react";
@@ -24,7 +23,6 @@ export function WorkspaceTopbar({
   search,
   darkMode,
   onSearchChange,
-  onCreate,
   onToggleTheme,
   onOpenMobileNav,
 }: {
@@ -34,7 +32,6 @@ export function WorkspaceTopbar({
   search: string;
   darkMode: boolean;
   onSearchChange: (value: string) => void;
-  onCreate: () => void;
   onToggleTheme: () => void;
   onOpenMobileNav: () => void;
 }) {
@@ -72,7 +69,7 @@ export function WorkspaceTopbar({
     <header className="topbar">
       <div className="topbar-mobile"><button className="icon-button mobile-menu-button" onClick={onOpenMobileNav} aria-label="Open navigation"><Menu size={21} /></button><span className="brand-mark small-mark"><span /><span /><span /></span></div>
       {activeSection !== "Reports" && <label className="global-search"><Search size={17} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search candidates, jobs, clients..." aria-label="Search records" /></label>}
-      <div className="topbar-actions">{demoMode && <span className="environment-tag">Demo workspace</span>}{activeSection !== "Reports" && <button className="primary-button top-create" onClick={onCreate}><Plus size={17} /><span>Create</span></button>}{activeSection !== "Reports" && <span className="topbar-divider" />}
+      <div className="topbar-actions">{demoMode && <span className="environment-tag">Demo workspace</span>}
         <div className="popover-wrap"><button className={`icon-button topbar-icon ${isNotificationsOpen ? "selected" : ""}`} onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} aria-expanded={isNotificationsOpen} aria-label="Notifications"><Bell size={19} /></button>
           {isNotificationsOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong></div><div className="notification-empty"><Bell size={20} /><strong>No notifications yet</strong><span>Workspace notifications will appear here when available.</span></div></div>}
         </div>
