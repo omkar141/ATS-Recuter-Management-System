@@ -553,7 +553,6 @@ export default function AtsWorkspace({
         onCreate={startCreate}
         onToggleTheme={() => setDarkMode((current) => !current)}
         onOpenMobileNav={() => setIsMobileNavOpen(true)}
-        onNavigate={navigate}
       />
       <div className="page-scroll">
         <div className="page-context"><span className="context-icon"><ActiveIcon size={15} /></span><span>{activeSection === "Dashboard" ? "Overview" : activeSection}</span><ChevronRight size={13} /><span className="muted-context">Workspace</span></div>
@@ -569,8 +568,8 @@ export default function AtsWorkspace({
             />
             : activeSection === "Admin" && user.role === "admin"
             ? <MasterDataManager />
-            : <ModulePage section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} />}
-        <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Workspace records are stored in MySQL"}</span><span>Need help? <button>Visit the help center</button></span></footer>
+            : <ModulePage key={activeSection} section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} onClearSearch={() => setSearch("")} />}
+        <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Workspace records are stored in MySQL"}</span><span>Recruiting workspace</span></footer>
       </div>
     </main>
     {isCreateOpen && <CreateDialog section={activeSection} onClose={() => { setIsCreateOpen(false); setSaveError(""); }} onSave={saveRecord} error={saveError} demoMode={demoMode} />}

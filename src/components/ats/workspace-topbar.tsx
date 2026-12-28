@@ -4,10 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  ArrowRight,
   Bell,
   ChevronDown,
-  Command,
   Menu,
   Moon,
   Plus,
@@ -29,7 +27,6 @@ export function WorkspaceTopbar({
   onCreate,
   onToggleTheme,
   onOpenMobileNav,
-  onNavigate,
 }: {
   user: WorkspaceUser;
   activeSection: SectionId;
@@ -40,7 +37,6 @@ export function WorkspaceTopbar({
   onCreate: () => void;
   onToggleTheme: () => void;
   onOpenMobileNav: () => void;
-  onNavigate: (section: SectionId) => void;
 }) {
   const router = useRouter();
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -75,10 +71,10 @@ export function WorkspaceTopbar({
   return (
     <header className="topbar">
       <div className="topbar-mobile"><button className="icon-button mobile-menu-button" onClick={onOpenMobileNav} aria-label="Open navigation"><Menu size={21} /></button><span className="brand-mark small-mark"><span /><span /><span /></span></div>
-      {activeSection !== "Reports" && <label className="global-search"><Search size={17} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search candidates, jobs, clients..." aria-label="Search records" /><kbd><Command size={11} /> K</kbd></label>}
+      {activeSection !== "Reports" && <label className="global-search"><Search size={17} /><input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search candidates, jobs, clients..." aria-label="Search records" /></label>}
       <div className="topbar-actions">{demoMode && <span className="environment-tag">Demo workspace</span>}{activeSection !== "Reports" && <button className="primary-button top-create" onClick={onCreate}><Plus size={17} /><span>Create</span></button>}{activeSection !== "Reports" && <span className="topbar-divider" />}
-        <div className="popover-wrap"><button className={`icon-button topbar-icon ${isNotificationsOpen ? "selected" : ""}`} onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} aria-label="Notifications"><Bell size={19} /><i className="notification-dot" /></button>
-          {isNotificationsOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong><button className="text-button">Mark all read</button></div><div className="notification-entry"><span className="notification-marker" /><span><strong>New requirement assigned</strong><small>Senior Java Developer · 12 min ago</small></span></div><div className="notification-entry"><span className="notification-marker amber-marker" /><span><strong>Interview feedback due</strong><small>Sara Thompson · 1 hour ago</small></span></div><button className="popover-footer" onClick={() => { setIsNotificationsOpen(false); onNavigate("My Work"); }}>View all notifications <ArrowRight size={14} /></button></div>}
+        <div className="popover-wrap"><button className={`icon-button topbar-icon ${isNotificationsOpen ? "selected" : ""}`} onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} aria-expanded={isNotificationsOpen} aria-label="Notifications"><Bell size={19} /></button>
+          {isNotificationsOpen && <div className="notification-popover"><div className="popover-heading"><strong>Notifications</strong></div><div className="notification-empty"><Bell size={20} /><strong>No notifications yet</strong><span>Workspace notifications will appear here when available.</span></div></div>}
         </div>
         <button className="icon-button topbar-icon theme-toggle" onClick={onToggleTheme} aria-label={`Switch to ${darkMode ? "light" : "dark"} theme`}>{darkMode ? <Sun size={18} /> : <Moon size={18} />}</button>
         <div className="profile-wrap">
