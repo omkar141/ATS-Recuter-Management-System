@@ -5,13 +5,26 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   async rewrites() {
-    const apiUrl = process.env.API_URL ?? "http://localhost:4000";
-    return [
-      {
-        source: "/api/ats/:path*",
-        destination: `${apiUrl}/api/ats/:path*`,
-      },
-    ];
+    // Local development keeps the existing Express service default. Production
+    // must use a real, separately deployed API URL; localhost is the Next.js
+    // compute container and will otherwise fail with a misleading 500.
+    const apiUrl = process.env.API_URL ?? (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000");
+    if (!apiUrl) return { beforeFiles: [], afterFiles: [], fallback: [] };
+
+    return {
+      beforeFiles: [
+        {
+          source: "/api/health",
+          destination: `${apiUrl}/api/health`,
+        },
+        {
+          source: "/api/ats/:path*",
+          destination: `${apiUrl}/api/ats/:path*`,
+        },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
   },
   async headers() {
     const securityHeaders = [

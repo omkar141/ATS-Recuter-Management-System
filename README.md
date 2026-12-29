@@ -148,4 +148,6 @@ Authentication uses Better Auth with MySQL-backed users and sessions. Passwords 
 
 ## Go-live checks and limitations
 
+For AWS Amplify deployment, follow [the production setup guide](./docs/aws-amplify-production.md). The frontend needs a production MySQL/auth configuration, and the Express API must be deployed separately and set as `API_URL`; Amplify does not start `backend/app.js` automatically.
+
 These workflows are implemented, but this repository change is not a substitute for deployment verification. Before production use, apply the schema to a production-like MySQL instance, run the full build/test suite, verify outbound SMTP and backup/restore procedures, and complete authorized end-to-end checks with representative data. Role/record-level authorization beyond the H1B admin boundary, retention controls, malware scanning for uploads, and a tested H1B key-rotation/recovery procedure still need to be established. The exact H1B stage labels should be confirmed against the organization's approved process before rollout.
