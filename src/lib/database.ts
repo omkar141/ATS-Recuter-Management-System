@@ -1,7 +1,7 @@
 import pg from "pg";
 import { wrapPgPool } from "../../backend/db/pg-adapter.js";
 
-function databasePoolOptions() {
+function databasePoolOptions(): pg.PoolConfig {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     return {
@@ -31,11 +31,41 @@ function databasePoolOptions() {
   };
 }
 
-const globalForPg = globalThis as unknown as { __staffflowPgPool?: pg.Pool };
+const globalForPg = globalThis as unknown as {
+  __staffflowPgPool?: pg.Pool;
+  __staffflowDbAdapter?: ReturnType<typeof wrapPgPool>;
+};
 
-export const databasePool = globalForPg.__staffflowPgPool ?? new pg.Pool(databasePoolOptions());
-if (process.env.NODE_ENV !== "production") {
-  globalForPg.__staffflowPgPool = databasePool;
+export function getDatabasePool(): pg.Pool {
+  if (!globalForPg.__staffflowPgPool) {
+    globalForPg.__staffflowPgPool = new pg.Pool(databasePoolOptions());
+  }
+  return globalForPg.__staffflowPgPool;
 }
 
-export const db = wrapPgPool(databasePool);
+function getDbAdapter() {
+  if (!globalForPg.__staffflowDbAdapter) {
+    globalForPg.__staffflowDbAdapter = wrapPgPool(getDatabasePool());
+  }
+  return globalForPg.__staffflowDbAdapter;
+}
+
+// Lazy proxy so importing databasePool during `next build` page-data collection
+// does not validate or connect to DATABASE_URL at build time.
+export const databasePool = new Proxy({} as pg.Pool, {
+  get(_target, prop) {
+    const pool = getDatabasePool();
+    const value = Reflect.get(pool, prop, pool);
+    return typeof value === "function" ? value.bind(pool) : value;
+  },
+});
+
+export const db = {
+  get raw() {
+    return getDatabasePool();
+  },
+  query: (sql: string, params: unknown[] = []) => getDbAdapter().query(sql, params),
+  execute: (sql: string, params: unknown[] = []) => getDbAdapter().execute(sql, params),
+  getConnection: () => getDbAdapter().getConnection(),
+  end: () => (globalForPg.__staffflowPgPool ? globalForPg.__staffflowPgPool.end() : Promise.resolve()),
+};
