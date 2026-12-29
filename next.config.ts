@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "localhost"],
   cacheComponents: true,
   partialPrefetching: true,
+  env: {
+    AMPLIFY_BACKEND_URL: process.env.AMPLIFY_BACKEND_URL ?? "",
+    AMPLIFY_BACKEND_PUBLISHABLE_KEY: process.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY ?? "",
+  },
   async rewrites() {
     // By default, Next.js App Router handles /api/health and /api/ats/* directly
     // (AWS Amplify Gen 3 compatible). Set API_URL only if proxying to a separate Express host.

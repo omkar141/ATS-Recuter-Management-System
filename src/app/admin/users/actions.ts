@@ -3,8 +3,10 @@
 import { randomBytes } from "node:crypto";
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { auth } from "@/lib/auth";
+import { getAuth } from "@/lib/auth";
 import { authConfigurationReady, emailConfigurationReady } from "@/lib/auth-config";
+import { getManagedAuthAdmin, getServerSession } from "@/lib/server-session";
+import { getAmplifyBackendUrl, getAmplifyPublishableKey } from "@/lib/amplify-backend";
 
 export type InviteUserState = {
   status: "idle" | "success" | "error";
@@ -20,11 +22,13 @@ export async function inviteUserAction(
   }
 
   const requestHeaders = await headers();
-  const session = await auth.api.getSession({ headers: requestHeaders });
+  const session = await getServerSession(requestHeaders);
   if (!session || session.user.role !== "admin") {
     return { status: "error", message: "Only administrators can invite users." };
   }
-  if (!(await emailConfigurationReady())) {
+
+  const managedAdmin = getManagedAuthAdmin();
+  if (!managedAdmin && !(await emailConfigurationReady())) {
     return { status: "error", message: "Configure the outgoing email service before inviting users." };
   }
 
@@ -35,23 +39,48 @@ export async function inviteUserAction(
   }
 
   try {
-    await auth.api.createUser({
-      body: {
+    if (managedAdmin) {
+      const created = await managedAdmin.createUser({
         email,
         name,
         password: randomBytes(32).toString("base64url"),
         role: "user",
-      },
-      headers: requestHeaders,
-    });
+      });
+      if (created.error) {
+        throw new Error(created.error.message || "User creation failed.");
+      }
 
-    await auth.api.requestPasswordReset({
-      body: {
-        email,
-        redirectTo: `${process.env.BETTER_AUTH_URL}/reset-password`,
-      },
-      headers: requestHeaders,
-    });
+      const redirectBase = process.env.BETTER_AUTH_URL ?? "";
+      await fetch(`${getAmplifyBackendUrl()}/auth/request-password-reset`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          apikey: getAmplifyPublishableKey(),
+        },
+        body: JSON.stringify({
+          email,
+          redirectTo: redirectBase ? `${redirectBase}/reset-password` : undefined,
+        }),
+      });
+    } else {
+      await getAuth().api.createUser({
+        body: {
+          email,
+          name,
+          password: randomBytes(32).toString("base64url"),
+          role: "user",
+        },
+        headers: requestHeaders,
+      });
+
+      await getAuth().api.requestPasswordReset({
+        body: {
+          email,
+          redirectTo: `${process.env.BETTER_AUTH_URL}/reset-password`,
+        },
+        headers: requestHeaders,
+      });
+    }
 
     revalidatePath("/admin/users");
     return { status: "success", message: `Account created for ${email}. A secure setup link has been requested.` };

@@ -1,3 +1,5 @@
+import { isAmplifyManagedAuthEnabled } from "@/lib/amplify-backend";
+
 export function hasValidPostgresUrl() {
   const value = process.env.DATABASE_URL;
   if (!value) return false;
@@ -12,6 +14,8 @@ export function hasValidPostgresUrl() {
 }
 
 export function authConfigurationReady() {
+  if (isAmplifyManagedAuthEnabled()) return true;
+
   const { BETTER_AUTH_SECRET, BETTER_AUTH_URL } = process.env;
   if (!hasValidPostgresUrl() || !BETTER_AUTH_SECRET || BETTER_AUTH_SECRET.length < 32 || !BETTER_AUTH_URL) return false;
 
