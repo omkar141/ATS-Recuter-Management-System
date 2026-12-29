@@ -1,8 +1,14 @@
 import { toNextJsHandler } from "better-auth/next-js";
 import { authConfigurationReady, emailConfigurationReady } from "@/lib/auth-config";
-import { auth } from "@/lib/auth";
+import { getAuth } from "@/lib/auth";
 
-const authHandlers = toNextJsHandler(auth);
+let cachedHandlers: ReturnType<typeof toNextJsHandler> | null = null;
+function getAuthHandlers() {
+  if (!cachedHandlers) {
+    cachedHandlers = toNextJsHandler(getAuth());
+  }
+  return cachedHandlers;
+}
 
 function configurationError() {
   return Response.json(
@@ -13,7 +19,7 @@ function configurationError() {
 
 export async function GET(request: Request) {
   if (!authConfigurationReady()) return configurationError();
-  return authHandlers.GET(request);
+  return getAuthHandlers().GET(request);
 }
 
 export async function POST(request: Request) {
@@ -21,5 +27,5 @@ export async function POST(request: Request) {
   if (new URL(request.url).pathname.endsWith("/request-password-reset") && !(await emailConfigurationReady())) {
     return configurationError();
   }
-  return authHandlers.POST(request);
+  return getAuthHandlers().POST(request);
 }
