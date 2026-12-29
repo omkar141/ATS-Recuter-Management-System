@@ -130,7 +130,7 @@ export function createBenchRouter(pool, requireSession) {
   router.get("/lookups", async (_req, res) => {
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,
-       c.work_auth, c.city, c.state, c.availability, CAST(c.primary_skills AS CHAR) AS skills
+       c.work_auth, c.city, c.state, c.availability, c.primary_skills::text AS skills
        FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id
        WHERE c.is_draft = FALSE ORDER BY c.last_name, c.first_name LIMIT 1000`,
     );
@@ -247,7 +247,7 @@ export function createHotlistsRouter(pool, requireSession) {
   router.get("/lookups", async (_req, res) => {
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,
-       CAST(c.primary_skills AS CHAR) AS skills, c.work_auth, c.city, c.state,
+       c.primary_skills::text AS skills, c.work_auth, c.city, c.state,
        c.consent_given, c.do_not_contact FROM ats_candidates c
        WHERE c.is_draft = FALSE
        ORDER BY c.last_name, c.first_name LIMIT 1000`,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
+import { isPgUniqueViolation } from "../db/pg-adapter.js";
 
 function isAdministrator(req) {
   return req.session?.user?.role === "admin";
@@ -60,7 +61,7 @@ export function createMasterDataRouter(pool, requireSession) {
         [id, normalizedKey, normalizedValue, normalizedLabel, positionRows[0].next_position],
       );
     } catch (error) {
-      if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "That value already exists in this list." });
+      if (isPgUniqueViolation(error)) return res.status(409).json({ message: "That value already exists in this list." });
       throw error;
     }
     return res.status(201).json({ id, key: normalizedKey, value: normalizedValue, label: normalizedLabel, is_active: true });

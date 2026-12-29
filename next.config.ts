@@ -5,10 +5,9 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   async rewrites() {
-    // Local development keeps the existing Express service default. Production
-    // must use a real, separately deployed API URL; localhost is the Next.js
-    // compute container and will otherwise fail with a misleading 500.
-    const apiUrl = process.env.API_URL ?? (process.env.NODE_ENV === "production" ? "" : "http://localhost:4000");
+    // By default, Next.js App Router handles /api/health and /api/ats/* directly
+    // (AWS Amplify Gen 3 compatible). Set API_URL only if proxying to a separate Express host.
+    const apiUrl = process.env.API_URL?.trim() ?? "";
     if (!apiUrl) return { beforeFiles: [], afterFiles: [], fallback: [] };
 
     return {

@@ -1,10 +1,10 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import nodemailer from "nodemailer";
-import type { RowDataPacket } from "mysql2";
-import { databasePool } from "@/lib/database";
+import { db } from "@/lib/database";
+import { isPgMissingTable } from "../../backend/db/pg-adapter.js";
 
 type Ciphertext = { version: 1; iv: string; tag: string; data: string };
-type SmtpRow = RowDataPacket & {
+type SmtpRow = {
   host: string;
   port: number;
   secure: number | boolean;
@@ -41,12 +41,12 @@ function decryptPassword(value: Ciphertext | string) {
   return Buffer.concat([decipher.update(Buffer.from(payload.data, "base64")), decipher.final()]).toString("utf8");
 }
 
-async function storedRow() {
-  const [rows] = await databasePool.execute<SmtpRow[]>(
+async function storedRow(): Promise<SmtpRow | null> {
+  const [rows] = await db.execute(
     "SELECT host, port, secure, username, password_encrypted, from_email FROM ats_smtp_config WHERE config_id = ? LIMIT 1",
     [CONFIG_ID],
   );
-  return rows[0] ?? null;
+  return (rows as SmtpRow[])[0] ?? null;
 }
 
 function environmentSettings(): SmtpTransportSettings | null {
@@ -101,11 +101,17 @@ export async function saveSmtpSettings(input: SmtpSettingsInput, actorId: string
   const password = input.password.trim() || (previous ? decryptPassword(previous.password_encrypted) : environmentSettings()?.password || "");
   if (!password) throw new Error("Enter the SMTP password or app password.");
   const encrypted = JSON.stringify(encryptPassword(password));
-  await databasePool.execute(
+  await db.execute(
     `INSERT INTO ats_smtp_config (config_id, host, port, secure, username, password_encrypted, from_email, updated_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE host = VALUES(host), port = VALUES(port), secure = VALUES(secure), username = VALUES(username),
-       password_encrypted = VALUES(password_encrypted), from_email = VALUES(from_email), updated_by = VALUES(updated_by)`,
+     VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?)
+     ON CONFLICT (config_id) DO UPDATE SET
+       host = EXCLUDED.host,
+       port = EXCLUDED.port,
+       secure = EXCLUDED.secure,
+       username = EXCLUDED.username,
+       password_encrypted = EXCLUDED.password_encrypted,
+       from_email = EXCLUDED.from_email,
+       updated_by = EXCLUDED.updated_by`,
     [CONFIG_ID, host, input.port, input.secure, username, encrypted, fromEmail, actorId],
   );
 }
@@ -114,7 +120,7 @@ export async function emailConfigurationReady() {
   try {
     return Boolean(await effectiveSettings());
   } catch (error) {
-    if ((error as { code?: string })?.code === "ER_NO_SUCH_TABLE") return Boolean(environmentSettings());
+    if (isPgMissingTable(error)) return Boolean(environmentSettings());
     return false;
   }
 }

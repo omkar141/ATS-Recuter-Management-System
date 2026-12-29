@@ -1,4 +1,5 @@
 import express from "express";
+import { isPgUniqueViolation } from "../db/pg-adapter.js";
 
 const MODULES = [
   "Clients & Vendors", "Candidates", "Requirements", "Submissions", "Interviews & Offers",
@@ -49,7 +50,7 @@ export function createAccessRouter(pool, requireSession) {
     try {
       await pool.execute("INSERT INTO ats_access_roles (role_key, name, description, permissions, updated_by) VALUES (?, ?, ?, ?, ?)", [key, normalizedName, description.trim(), JSON.stringify(clean), req.session.user.id]);
     } catch (error) {
-      if (error.code === "ER_DUP_ENTRY") return res.status(409).json({ message: "That role key already exists." });
+      if (isPgUniqueViolation(error)) return res.status(409).json({ message: "That role key already exists." });
       throw error;
     }
     return res.status(201).json({ role_key: key, name: normalizedName, description: description.trim(), permissions: clean, is_system: false });
@@ -95,7 +96,7 @@ export function createAccessRouter(pool, requireSession) {
     const [roles] = await pool.execute("SELECT role_key FROM ats_access_roles WHERE role_key = ? LIMIT 1", [roleKey]);
     if (!roles.length) return res.status(404).json({ message: "Role not found." });
     await pool.execute(
-      "INSERT INTO ats_user_access_roles (user_id, role_key, assigned_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE role_key = VALUES(role_key), assigned_by = VALUES(assigned_by), assigned_at = CURRENT_TIMESTAMP(3)",
+      "INSERT INTO ats_user_access_roles (user_id, role_key, assigned_by) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET role_key = EXCLUDED.role_key, assigned_by = EXCLUDED.assigned_by, assigned_at = CURRENT_TIMESTAMP(3)",
       [req.params.userId, roleKey, req.session.user.id],
     );
     return res.status(204).end();

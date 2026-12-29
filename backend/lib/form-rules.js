@@ -1,4 +1,5 @@
 import { DEFAULT_FORM_CONFIGS, FORM_MODULES, getDefaultFormConfig } from "../db/form-defaults.js";
+import { isPgMissingTable } from "../db/pg-adapter.js";
 
 const ALLOWED_TYPES = new Set([
   "text", "textarea", "number", "date", "select", "multiselect", "toggle", "email", "url", "phone", "password", "file",
@@ -221,7 +222,7 @@ export async function loadFormConfig(pool, moduleName) {
     return normalizeFormConfig(moduleName, { ...raw, version: rows[0].version });
   } catch (error) {
     // Gracefully fall back if table hasn't been migrated yet
-    if (error?.code === "ER_NO_SUCH_TABLE") return defaults;
+    if (isPgMissingTable(error)) return defaults;
     throw error;
   }
 }

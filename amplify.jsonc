@@ -5,6 +5,21 @@
     "build": "npx @aws-amplifygen3/adapter-nextjs",
     "output_directory": ".amplify"
   },
+  "backend": {
+    "auth": {
+      "appName": "StaffFlow ATS",
+      "emailAndPassword": {
+        "enabled": true,
+        "disableSignUp": true,
+        "minPasswordLength": 12,
+        "maxPasswordLength": 128
+      },
+      "session": {
+        "expiresIn": 604800,
+        "updateAge": 86400
+      }
+    }
+  },
   "env": {
     "production": {},
     "preview": {}

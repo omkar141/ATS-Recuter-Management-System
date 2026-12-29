@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
+import { isPgForeignKeyViolation } from "../db/pg-adapter.js";
 
 const MODULES = new Set([
   "My Work",
@@ -174,8 +175,8 @@ export function createRecordsRouter(pool, requireSession) {
         [req.params.id],
       );
       if (existing.length === 0) return null;
-      if (existing[0].module === "H1B" && req.session.user.role !== "admin") return { forbidden: true };
-      if (!moduleAllowed(req, existing[0].module, "edit")) return { forbidden: true };
+      if (existing[0].module === "H1B" && req.session.user.role !== "admin") return { forbidden: "H1B case access is restricted to administrators." };
+      if (!moduleAllowed(req, existing[0].module, "edit")) return { forbidden: `Your assigned role does not allow edit access to ${existing[0].module}.` };
       if (SPECIALIZED_MODULES.has(existing[0].module)) return { specialized: true };
 
       const values = Object.fromEntries(entries.map(([key, value]) => [
@@ -206,7 +207,7 @@ export function createRecordsRouter(pool, requireSession) {
       return true;
     });
     if (!changed) return res.status(404).json({ message: "Record not found." });
-    if (changed.forbidden) return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+    if (changed.forbidden) return res.status(403).json({ message: typeof changed.forbidden === "string" ? changed.forbidden : "Access denied." });
     if (changed.specialized) return res.status(409).json({ message: "Use the module-specific form to update this record." });
 
     const [rows] = await pool.execute(`${selectRecord} WHERE r.id = ? LIMIT 1`, [req.params.id]);
@@ -227,7 +228,7 @@ export function createRecordsRouter(pool, requireSession) {
           ["SELECT COUNT(*) AS total FROM ats_placements WHERE candidate_id = ?", "placements"],
           ["SELECT COUNT(*) AS total FROM ats_bench_profiles WHERE candidate_id = ?", "bench profiles"],
           ["SELECT COUNT(*) AS total FROM ats_h1b_cases WHERE candidate_id = ?", "H1B cases"],
-          ["SELECT COUNT(*) AS total FROM ats_hotlists WHERE JSON_CONTAINS(candidate_ids, JSON_QUOTE(?))", "hotlists"],
+          ["SELECT COUNT(*) AS total FROM ats_hotlists WHERE candidate_ids @> jsonb_build_array(?::text)", "hotlists"],
         ],
         "Clients & Vendors": [
           ["SELECT COUNT(*) AS total FROM ats_requirements WHERE client_id = ? OR end_client_id = ? OR vendor_id = ?", "requirements"],
@@ -269,7 +270,7 @@ export function createRecordsRouter(pool, requireSession) {
         await connection.execute("DELETE FROM ats_record_activity WHERE record_id = ?", [req.params.id]);
         return { deleted: true };
       } catch (error) {
-        if (error?.code === "ER_ROW_IS_REFERENCED_2") return { referencedBy: ["linked records"] };
+        if (isPgForeignKeyViolation(error)) return { referencedBy: ["linked records"] };
         throw error;
       }
     });

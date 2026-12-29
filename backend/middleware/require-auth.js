@@ -1,3 +1,5 @@
+import { isPgMissingTable } from "../db/pg-adapter.js";
+
 export function requireAuth(auth, pool) {
   return async function authenticateRequest(req, res, next) {
     const session = await auth.api.getSession({
@@ -22,7 +24,7 @@ export function requireAuth(auth, pool) {
           req.accessPermissions = typeof rows[0].permissions === "string" ? JSON.parse(rows[0].permissions) : rows[0].permissions;
         }
       } catch (error) {
-        if (error?.code !== "ER_NO_SUCH_TABLE") return next(error);
+        if (!isPgMissingTable(error)) return next(error);
       }
     }
     return next();

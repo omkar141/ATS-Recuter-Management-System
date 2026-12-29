@@ -47,8 +47,8 @@ export function createFormConfigsRouter(pool, requireSession) {
     const payload = JSON.stringify({ fields: validated.fields, removedFields: validated.removedFields });
     await pool.execute(
       `INSERT INTO ats_form_configs (module, config, version, updated_by)
-       VALUES (?, ?, 1, ?)
-       ON DUPLICATE KEY UPDATE config = VALUES(config), version = version + 1, updated_by = VALUES(updated_by)`,
+       VALUES (?, ?::jsonb, 1, ?)
+       ON CONFLICT (module) DO UPDATE SET config = EXCLUDED.config, version = ats_form_configs.version + 1, updated_by = EXCLUDED.updated_by`,
       [moduleName, payload, req.session.user.id],
     );
 

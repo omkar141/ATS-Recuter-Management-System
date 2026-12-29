@@ -1,9 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
 import path from "node:path";
 import express from "express";
 import multer from "multer";
 import { parseResume, ResumeParseError } from "../lib/resume-parser.js";
+import {
+  createDownloadUrl,
+  deleteUploadedObject,
+  getUploadedObjectBuffer,
+  isS3StorageConfigured,
+  putUploadedObject,
+} from "../lib/storage.js";
 
 const allowedTypes = new Map([
   ["application/pdf", ".pdf"],
@@ -13,15 +19,25 @@ const allowedTypes = new Map([
   ["image/png", ".png"],
 ]);
 
+function hasValidMagicBytes(buffer, mimeType) {
+  const signature = buffer.subarray(0, 8);
+  return mimeType === "application/pdf"
+    ? signature.subarray(0, 5).toString() === "%PDF-"
+    : mimeType === "application/msword"
+      ? signature.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))
+      : mimeType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ? signature[0] === 0x50 && signature[1] === 0x4b
+        : mimeType === "image/png"
+          ? signature.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+          : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff;
+}
+
 export function createUploadsRouter(pool, requireSession, uploadDirectory) {
   const router = express.Router();
   router.use(requireSession);
-  const storage = multer.diskStorage({
-    destination: (_req, _file, callback) => callback(null, uploadDirectory),
-    filename: (_req, file, callback) => callback(null, `${randomUUID()}${allowedTypes.get(file.mimetype)}`),
-  });
+
   const upload = multer({
-    storage,
+    storage: multer.memoryStorage(),
     limits: { fileSize: 10 * 1024 * 1024, files: 1 },
     fileFilter: (_req, file, callback) => {
       if (!allowedTypes.has(file.mimetype)) {
@@ -33,46 +49,37 @@ export function createUploadsRouter(pool, requireSession, uploadDirectory) {
 
   async function isProtectedH1BFile(id) {
     const [rows] = await pool.execute(
-      "SELECT id FROM ats_h1b_documents WHERE JSON_UNQUOTE(JSON_EXTRACT(file, '$.id')) = ? LIMIT 1",
+      "SELECT id FROM ats_h1b_documents WHERE file->>'id' = ? LIMIT 1",
       [id],
     );
     return rows.length > 0;
   }
 
   router.post("/", upload.single("file"), async (req, res) => {
-    if (!req.file) return res.status(400).json({ message: "Select a file to upload." });
+    if (!req.file || !req.file.buffer) return res.status(400).json({ message: "Select a file to upload." });
 
-    const signature = Buffer.alloc(8);
-    const fileHandle = await fs.open(req.file.path, "r");
-    try {
-      await fileHandle.read(signature, 0, signature.length, 0);
-    } finally {
-      await fileHandle.close();
-    }
-
-    const validSignature = req.file.mimetype === "application/pdf"
-      ? signature.subarray(0, 5).toString() === "%PDF-"
-      : req.file.mimetype === "application/msword"
-        ? signature.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))
-        : req.file.mimetype === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-          ? signature[0] === 0x50 && signature[1] === 0x4b
-          : req.file.mimetype === "image/png"
-            ? signature.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-            : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff;
-    if (!validSignature) {
-      await fs.unlink(req.file.path);
+    if (!hasValidMagicBytes(req.file.buffer, req.file.mimetype)) {
       return res.status(400).json({ message: "The file contents do not match an allowed file type." });
     }
 
     const id = randomUUID();
+    const storedName = `${randomUUID()}${allowedTypes.get(req.file.mimetype)}`;
     const originalName = path.basename(req.file.originalname.replaceAll("\\", "/")).slice(0, 255);
+
+    await putUploadedObject({
+      storedName,
+      buffer: req.file.buffer,
+      contentType: req.file.mimetype,
+      uploadDirectory,
+    });
+
     try {
       await pool.execute(
         "INSERT INTO ats_uploads (id, stored_name, original_name, mime_type, file_size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)",
-        [id, req.file.filename, originalName, req.file.mimetype, req.file.size, req.session.user.id],
+        [id, storedName, originalName, req.file.mimetype, req.file.size, req.session.user.id],
       );
     } catch (error) {
-      await fs.unlink(req.file.path).catch(() => undefined);
+      await deleteUploadedObject({ storedName, uploadDirectory }).catch(() => undefined);
       throw error;
     }
 
@@ -94,8 +101,7 @@ export function createUploadsRouter(pool, requireSession, uploadDirectory) {
       return res.status(413).json({ message: "The resume exceeds the 10 MB limit." });
     }
 
-    const filePath = path.join(uploadDirectory, path.basename(rows[0].stored_name));
-    const file = await fs.readFile(filePath);
+    const file = await getUploadedObjectBuffer({ storedName: rows[0].stored_name, uploadDirectory });
     try {
       const suggestions = await parseResume(file, rows[0].mime_type);
       return res.json({ suggestions });
@@ -112,14 +118,26 @@ export function createUploadsRouter(pool, requireSession, uploadDirectory) {
       return res.status(404).json({ message: "File not found." });
     }
     const [rows] = await pool.execute(
-      "SELECT stored_name, original_name FROM ats_uploads WHERE id = ? LIMIT 1",
+      "SELECT stored_name, original_name, mime_type FROM ats_uploads WHERE id = ? LIMIT 1",
       [req.params.id],
     );
     if (rows.length === 0) return res.status(404).json({ message: "File not found." });
 
-    const filePath = path.join(uploadDirectory, path.basename(rows[0].stored_name));
-    await fs.access(filePath);
-    return res.download(filePath, rows[0].original_name);
+    if (isS3StorageConfigured()) {
+      const signedUrl = await createDownloadUrl({
+        storedName: rows[0].stored_name,
+        originalName: rows[0].original_name,
+      });
+      if (signedUrl) {
+        return res.redirect(302, signedUrl);
+      }
+    }
+
+    const file = await getUploadedObjectBuffer({ storedName: rows[0].stored_name, uploadDirectory });
+    const safeName = path.basename(rows[0].original_name).replaceAll('"', "");
+    res.setHeader("Content-Type", rows[0].mime_type || "application/octet-stream");
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+    return res.send(file);
   });
 
   router.delete("/:id", async (req, res) => {
@@ -133,9 +151,7 @@ export function createUploadsRouter(pool, requireSession, uploadDirectory) {
     if (rows.length === 0) return res.status(404).json({ message: "File not found." });
 
     await pool.execute("DELETE FROM ats_uploads WHERE id = ?", [req.params.id]);
-    await fs.unlink(path.join(uploadDirectory, path.basename(rows[0].stored_name))).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-    });
+    await deleteUploadedObject({ storedName: rows[0].stored_name, uploadDirectory });
     return res.status(204).end();
   });
 
