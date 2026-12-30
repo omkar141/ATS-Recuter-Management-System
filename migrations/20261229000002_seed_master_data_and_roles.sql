@@ -48,14 +48,19 @@ VALUES (
 )
 ON CONFLICT (role_key) DO NOTHING;
 
--- Assign default Recruiter role to existing non-admin users if Better Auth "user" table exists.
+-- Assign default Recruiter role to existing non-admin users if the Better Auth user table exists.
 DO $$
 BEGIN
   IF to_regclass('public."user"') IS NOT NULL THEN
     INSERT INTO ats_user_access_roles (user_id, role_key, assigned_by)
     SELECT id, 'recruiter', 'system'
-    FROM "user"
+    FROM public."user"
     WHERE COALESCE(role, 'user') <> 'admin'
+    ON CONFLICT (user_id) DO NOTHING;
+  ELSIF to_regclass('auth."user"') IS NOT NULL THEN
+    INSERT INTO ats_user_access_roles (user_id, role_key, assigned_by)
+    SELECT id, 'recruiter', 'system'
+    FROM auth."user"
     ON CONFLICT (user_id) DO NOTHING;
   END IF;
 END $$;

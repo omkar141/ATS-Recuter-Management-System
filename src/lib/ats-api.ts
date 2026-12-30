@@ -30,7 +30,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`/api/ats${path}`, {
+  const response = await fetch(`/backend-api/ats${path}`, {
     ...init,
     cache: "no-store",
     headers,
@@ -408,7 +408,7 @@ export function uploadDocument(file: File, onProgress?: (progress: number) => vo
   formData.append("file", file);
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/ats/uploads");
+    xhr.open("POST", "/backend-api/ats/uploads");
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
     };
@@ -439,7 +439,7 @@ export function uploadDocument(file: File, onProgress?: (progress: number) => vo
 }
 
 export async function downloadDocument(id: string) {
-  const response = await fetch(`/api/ats/uploads/${encodeURIComponent(id)}`, { cache: "no-store" });
+  const response = await fetch(`/backend-api/ats/uploads/${encodeURIComponent(id)}`, { cache: "no-store" });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(payload?.message ?? "The file download could not be completed.");

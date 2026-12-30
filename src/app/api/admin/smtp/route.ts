@@ -1,11 +1,11 @@
 import { headers } from "next/headers";
-import { auth } from "@/lib/auth";
+import { getServerSession } from "@/lib/server-session";
 import { authConfigurationReady } from "@/lib/auth-config";
 import { readSmtpSettings, saveSmtpSettings, verifySmtpConnection } from "@/lib/smtp-settings";
 
 async function administratorId() {
   if (!authConfigurationReady()) return null;
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await getServerSession(await headers());
   return session?.user.role === "admin" ? session.user.id : null;
 }
 

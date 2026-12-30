@@ -64,6 +64,10 @@ export function toPostgresSql(sql) {
     out += ch;
   }
 
+  if (process.env.AMPLIFY_BACKEND_URL?.trim()) {
+    out = out.replace(/\b(FROM|JOIN)\s+"user"\b/gi, '$1 auth."user"');
+  }
+
   return out;
 }
 

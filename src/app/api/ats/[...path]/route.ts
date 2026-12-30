@@ -1,8 +1,8 @@
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { connection } from "next/server";
-import { auth } from "@/lib/auth";
 import { db } from "@/lib/database";
+import { getServerSession } from "@/lib/server-session";
 import { createAtsApp } from "../../../../../backend/create-app.js";
 
 type ExpressApp = (req: IncomingMessage, res: ServerResponse) => void;
@@ -11,9 +11,14 @@ const globalForAts = globalThis as unknown as { __staffflowAtsApp?: ExpressApp }
 
 function getAtsApp(): ExpressApp {
   if (!globalForAts.__staffflowAtsApp) {
+    const authAdapter = {
+      api: {
+        getSession: async ({ headers }: { headers: Headers }) => getServerSession(headers),
+      },
+    };
     globalForAts.__staffflowAtsApp = createAtsApp({
       pool: db,
-      auth,
+      auth: authAdapter,
       uploadDirectory: process.env.UPLOAD_DIR ?? "./backend/uploads",
     }) as ExpressApp;
   }
@@ -32,6 +37,8 @@ async function dispatchToExpress(request: Request): Promise<Response> {
   return new Promise<Response>(async (resolve, reject) => {
     try {
       const url = new URL(request.url);
+      // Normalize /backend-api/ats/* to /api/ats/* for the Express router mounts.
+      const normalizedPath = url.pathname.replace(/^\/backend-api\/ats/, "/api/ats");
       const bodyBuffer = request.body && request.method !== "GET" && request.method !== "HEAD"
         ? Buffer.from(await request.arrayBuffer())
         : null;
@@ -39,7 +46,7 @@ async function dispatchToExpress(request: Request): Promise<Response> {
       const socket = new Socket();
       const req = new IncomingMessage(socket);
       req.method = request.method;
-      req.url = `${url.pathname}${url.search}`;
+      req.url = `${normalizedPath}${url.search}`;
       req.headers = {};
       request.headers.forEach((value, key) => {
         req.headers[key.toLowerCase()] = value;

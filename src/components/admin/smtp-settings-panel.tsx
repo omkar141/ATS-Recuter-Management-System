@@ -18,7 +18,7 @@ export function SmtpSettingsPanel() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/admin/smtp", { cache: "no-store" })
+    fetch("/backend-api/admin/smtp", { cache: "no-store" })
       .then(async (response) => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.message || "Could not load SMTP settings.");
@@ -35,7 +35,7 @@ export function SmtpSettingsPanel() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch("/api/admin/smtp", {
+      const response = await fetch("/backend-api/admin/smtp", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...settings, password }),
@@ -57,7 +57,7 @@ export function SmtpSettingsPanel() {
     setError("");
     setNotice("");
     try {
-      const response = await fetch("/api/admin/smtp", { method: "POST" });
+      const response = await fetch("/backend-api/admin/smtp", { method: "POST" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || "SMTP connection failed.");
       setNotice(body.message || "SMTP connection verified.");

@@ -73,7 +73,7 @@ export function createRecordsRouter(pool, requireSession) {
     const values = [moduleName];
     let query = `${selectRecord} WHERE r.module = ?`;
     if (search) {
-      query += " AND (r.name LIKE ? OR r.detail LIKE ? OR r.email LIKE ? OR r.status LIKE ?)";
+      query += " AND (r.name ILIKE ? OR r.detail ILIKE ? OR r.email ILIKE ? OR r.status ILIKE ?)";
       const like = `%${search.slice(0, 100)}%`;
       values.push(like, like, like, like);
     }

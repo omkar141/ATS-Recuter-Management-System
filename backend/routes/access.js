@@ -78,6 +78,28 @@ export function createAccessRouter(pool, requireSession) {
   });
 
   router.get("/users", async (_req, res) => {
+    if (process.env.AMPLIFY_BACKEND_URL?.trim()) {
+      const { createServerAdmin } = await import("@aws-amplifygen3/auth-js/server");
+      const admin = createServerAdmin({ baseUrl: `${process.env.AMPLIFY_BACKEND_URL.trim().replace(/\/+$/, "")}/auth` });
+      const listed = await admin.listUsers({ limit: 1000, offset: 0 });
+      const [assignments] = await pool.execute(
+        "SELECT a.user_id, a.role_key, r.name AS access_role FROM ats_user_access_roles a LEFT JOIN ats_access_roles r ON r.role_key = a.role_key",
+      );
+      const roleByUserId = new Map(assignments.map((row) => [row.user_id, row]));
+      const users = (listed.data?.users ?? []).map((u) => {
+        const assignment = roleByUserId.get(u.id);
+        return {
+          id: u.id,
+          name: u.name ?? u.email ?? "User",
+          email: u.email ?? "",
+          system_role: u.role ?? "user",
+          role_key: assignment?.role_key ?? null,
+          access_role: assignment?.access_role ?? null,
+        };
+      });
+      return res.json(users);
+    }
+
     const [rows] = await pool.execute(
       "SELECT u.id, u.name, u.email, u.role AS system_role, a.role_key, r.name AS access_role FROM `user` u LEFT JOIN ats_user_access_roles a ON a.user_id = u.id LEFT JOIN ats_access_roles r ON r.role_key = a.role_key ORDER BY u.name, u.email",
     );
