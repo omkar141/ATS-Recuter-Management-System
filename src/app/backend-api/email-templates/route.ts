@@ -19,6 +19,8 @@ function sanitizeTemplates(raw: unknown): EmailTemplate[] | null {
     const name = typeof t.name === "string" ? t.name.trim().slice(0, 120) : "";
     const subject = typeof t.subject === "string" ? t.subject.trim().slice(0, 240) : "";
     const body = typeof t.body === "string" ? t.body.slice(0, 20000) : "";
+    const html = typeof t.html === "string" ? t.html.slice(0, 250000) : undefined;
+    const isHtml = Boolean(t.isHtml);
     if (!id || !name || !subject || !EMAIL_TEMPLATE_MODULES.includes(mod as (typeof EMAIL_TEMPLATE_MODULES)[number])) {
       return null;
     }
@@ -28,6 +30,8 @@ function sanitizeTemplates(raw: unknown): EmailTemplate[] | null {
       name,
       subject,
       body,
+      ...(html !== undefined ? { html } : {}),
+      isHtml,
       updatedAt: typeof t.updatedAt === "string" && t.updatedAt ? t.updatedAt : new Date().toISOString(),
     });
   }

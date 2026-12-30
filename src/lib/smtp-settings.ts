@@ -141,7 +141,27 @@ export async function verifySmtpConnection() {
   }
 }
 
-export async function sendConfiguredEmail({ to, subject, text }: { to: string; subject: string; text: string }) {
+export type EmailAttachment = {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+};
+
+export async function sendConfiguredEmail({
+  to,
+  cc,
+  subject,
+  text,
+  html,
+  attachments,
+}: {
+  to: string;
+  cc?: string;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments?: EmailAttachment[];
+}) {
   const config = await effectiveSettings();
   if (!config) throw new Error("SMTP is not configured.");
   const transporter = nodemailer.createTransport({
@@ -149,7 +169,15 @@ export async function sendConfiguredEmail({ to, subject, text }: { to: string; s
     auth: { user: config.username, pass: config.password },
   });
   try {
-    await transporter.sendMail({ from: config.fromEmail, to, subject, text });
+    await transporter.sendMail({
+      from: config.fromEmail,
+      to,
+      ...(cc ? { cc } : {}),
+      subject,
+      text,
+      ...(html ? { html } : {}),
+      ...(attachments && attachments.length > 0 ? { attachments } : {}),
+    });
   } finally {
     transporter.close();
   }
