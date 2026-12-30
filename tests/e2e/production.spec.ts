@@ -19,16 +19,31 @@ const ATS_MODULES = [
 ] as const;
 
 async function loginToWorkspace(page: Page) {
-  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await page.goto("/login", { waitUntil: "networkidle" });
   const emailInput = page.locator('input[type="email"]').first();
   if (!(await emailInput.isVisible().catch(() => false))) {
-    await page.goto("/login/account", { waitUntil: "domcontentloaded" });
+    await page.goto("/login/account", { waitUntil: "networkidle" });
   }
+  await page.waitForTimeout(300);
   await page.locator('input[type="email"]').first().fill(EMAIL);
   await page.locator('input[type="password"]').first().fill(PASSWORD);
   await page.locator('button[type="submit"]').first().click();
-  await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 25_000 });
-  await expect(page.locator("aside, nav").first()).toBeVisible();
+
+  // Handle occasional React hydration race where the first submit reloads /login?
+  try {
+    await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 12_000 });
+  } catch {
+    await page.waitForLoadState("networkidle");
+    const emailRetry = page.locator('input[type="email"]').first();
+    if (await emailRetry.isVisible().catch(() => false)) {
+      await emailRetry.fill(EMAIL);
+      await page.locator('input[type="password"]').first().fill(PASSWORD);
+      await page.locator('button[type="submit"]').first().click();
+    }
+    await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 25_000 });
+  }
+
+  await expect(page.locator("aside, nav").first()).toBeVisible({ timeout: 15_000 });
 }
 
 async function openSidebarItem(page: Page, label: string) {

@@ -96,6 +96,15 @@ function maskTaxId(value) {
 
 function validateCompany(payload, entityType, draft) {
   const errors = {};
+  for (const key of ["vms_fee_pct", "submission_limit", "tier", "coi_expiry", "website", "billing_email", "parent_id", "owner_id"]) {
+    if (payload[key] === "") payload[key] = null;
+  }
+  for (const key of ["vms_fee_pct", "submission_limit", "tier"]) {
+    if (typeof payload[key] === "string" && payload[key].trim() !== "") {
+      const parsed = Number(payload[key]);
+      if (Number.isFinite(parsed)) payload[key] = parsed;
+    }
+  }
   const required = entityType === "client"
     ? ["name", "type", "country", "payment_terms", "allowed_types"]
     : ["name", "type", "country", "vendor_type", "tax_id"];

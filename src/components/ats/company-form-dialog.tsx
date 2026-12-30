@@ -417,6 +417,9 @@ export function CompanyFormDialog({
     setSuccess("");
     try {
       const submittedData: CompanyData = { ...data, owner_id: initialRecord?.owner_id || undefined };
+      for (const key of ["vms_fee_pct", "submission_limit", "tier", "coi_expiry", "website", "billing_email", "parent_id"] as const) {
+        if (submittedData[key] === "") submittedData[key] = null;
+      }
       if (initialRecord?.tax_id_configured && !textValue(data.tax_id)) submittedData.tax_id = initialRecord.tax_id;
       const saved = await onSave({
         entity_type: entityType,
