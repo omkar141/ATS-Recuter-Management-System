@@ -17,18 +17,36 @@ export type NormalizedSession = {
   };
 };
 
-async function resolveRoleFromDb(userId: string, fallbackRole: string): Promise<string> {
-  if (fallbackRole === "admin" || !process.env.DATABASE_URL) return fallbackRole;
-  try {
-    const [rows] = await db.execute(
-      "SELECT role_key FROM ats_user_access_roles WHERE user_id = ? LIMIT 1",
-      [userId],
-    );
-    const roleKey = (rows as Array<{ role_key?: string }>)[0]?.role_key;
-    if (roleKey === "admin" || roleKey === "superadmin") return "admin";
-  } catch {
-    // Keep fallback role if DB/table is temporarily unavailable.
+async function resolveRole(userId: string, fallbackRole: string): Promise<string> {
+  if (fallbackRole === "admin") return "admin";
+
+  // 1. Check authoritative role in Amplify Gen 3 managed Better Auth (SigV4 admin API).
+  if (isAmplifyManagedAuthEnabled()) {
+    try {
+      const managedAdmin = getManagedAuthAdmin();
+      if (managedAdmin) {
+        const result = await managedAdmin.getUser({ id: userId });
+        if (result.data?.user?.role === "admin") return "admin";
+      }
+    } catch {
+      // Fall through to DB role lookup if IAM credentials or admin endpoint are unavailable.
+    }
   }
+
+  // 2. Check custom ATS role assignment in public.ats_user_access_roles.
+  if (process.env.DATABASE_URL) {
+    try {
+      const [rows] = await db.execute(
+        "SELECT role_key FROM ats_user_access_roles WHERE user_id = ? LIMIT 1",
+        [userId],
+      );
+      const roleKey = (rows as Array<{ role_key?: string }>)[0]?.role_key;
+      if (roleKey === "admin" || roleKey === "superadmin") return "admin";
+    } catch {
+      // Keep fallback role if DB/table is temporarily unavailable.
+    }
+  }
+
   return fallbackRole;
 }
 
@@ -48,7 +66,7 @@ export async function getServerSession(requestHeaders: Headers): Promise<Normali
     const user = data?.user;
     if (!user?.id) return null;
     const rawRole = (user as { role?: string }).role ?? "user";
-    const role = await resolveRoleFromDb(user.id, rawRole);
+    const role = await resolveRole(user.id, rawRole);
     return {
       user: {
         id: user.id,
