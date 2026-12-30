@@ -74,7 +74,11 @@ export function createAtsApp({ pool, auth, uploadDirectory }) {
       error?.code ?? "",
       error instanceof Error ? error.message : "",
     );
-    return res.status(500).json({ message: "The request could not be completed." });
+    const safeCode = typeof error?.code === "string" && /^[A-Z0-9_]{2,40}$/.test(error.code) ? error.code : undefined;
+    return res.status(500).json({
+      message: "The request could not be completed.",
+      ...(safeCode ? { code: safeCode } : {}),
+    });
   });
 
   return app;
