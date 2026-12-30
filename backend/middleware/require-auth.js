@@ -21,7 +21,12 @@ export function requireAuth(auth, pool) {
         );
         if (rows.length) {
           req.accessRoleKey = rows[0].role_key;
-          req.accessPermissions = typeof rows[0].permissions === "string" ? JSON.parse(rows[0].permissions) : rows[0].permissions;
+          if (rows[0].role_key === "admin" || rows[0].role_key === "superadmin") {
+            req.accessPermissions = null;
+            req.session.user.role = "admin";
+          } else {
+            req.accessPermissions = typeof rows[0].permissions === "string" ? JSON.parse(rows[0].permissions) : rows[0].permissions;
+          }
         }
       } catch (error) {
         if (!isPgMissingTable(error)) return next(error);

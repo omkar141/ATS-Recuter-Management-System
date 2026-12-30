@@ -22,12 +22,17 @@ function databasePoolOptions(): pg.PoolConfig {
   const database = decodeURIComponent(connection.pathname.slice(1));
   if (!database) throw new Error("DATABASE_URL must include a database name.");
 
+  const isRemoteHost = connection.hostname !== "localhost" && connection.hostname !== "127.0.0.1";
+  const sslMode = connection.searchParams.get("sslmode");
+  const useSsl = process.env.DATABASE_SSL === "true"
+    || (process.env.DATABASE_SSL !== "false" && (sslMode === "require" || (process.env.NODE_ENV === "production" && isRemoteHost)));
+
   return {
     connectionString,
     max: 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
-    ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+    ssl: useSsl ? { rejectUnauthorized: true } : undefined,
   };
 }
 

@@ -6,6 +6,7 @@ import {
   isAmplifyManagedAuthEnabled,
 } from "@/lib/amplify-backend";
 import { getAuth } from "@/lib/auth";
+import { db } from "@/lib/database";
 
 export type NormalizedSession = {
   user: {
@@ -15,6 +16,21 @@ export type NormalizedSession = {
     role: string;
   };
 };
+
+async function resolveRoleFromDb(userId: string, fallbackRole: string): Promise<string> {
+  if (fallbackRole === "admin" || !process.env.DATABASE_URL) return fallbackRole;
+  try {
+    const [rows] = await db.execute(
+      "SELECT role_key FROM ats_user_access_roles WHERE user_id = ? LIMIT 1",
+      [userId],
+    );
+    const roleKey = (rows as Array<{ role_key?: string }>)[0]?.role_key;
+    if (roleKey === "admin" || roleKey === "superadmin") return "admin";
+  } catch {
+    // Keep fallback role if DB/table is temporarily unavailable.
+  }
+  return fallbackRole;
+}
 
 export async function getServerSession(requestHeaders: Headers): Promise<NormalizedSession | null> {
   if (isAmplifyManagedAuthEnabled()) {
@@ -31,12 +47,14 @@ export async function getServerSession(requestHeaders: Headers): Promise<Normali
     }
     const user = data?.user;
     if (!user?.id) return null;
+    const rawRole = (user as { role?: string }).role ?? "user";
+    const role = await resolveRoleFromDb(user.id, rawRole);
     return {
       user: {
         id: user.id,
         name: user.name ?? user.email ?? "User",
         email: user.email ?? "",
-        role: (user as { role?: string }).role ?? "user",
+        role,
       },
     };
   }

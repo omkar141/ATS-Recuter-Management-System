@@ -86,7 +86,13 @@ export default function AtsWorkspace({
 
   useEffect(() => {
     if (demoMode) return;
-    getMyAccess().then(({ permissions }) => setWorkspaceUser((current) => ({ ...current, permissions }))).catch(() => undefined);
+    getMyAccess()
+      .then(({ roleKey, permissions }) => setWorkspaceUser((current) => ({
+        ...current,
+        role: roleKey === "admin" || roleKey === "superadmin" ? "admin" : current.role,
+        permissions,
+      })))
+      .catch(() => undefined);
   }, [demoMode]);
 
   useEffect(() => {

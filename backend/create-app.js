@@ -68,7 +68,12 @@ export function createAtsApp({ pool, auth, uploadDirectory }) {
       return res.status(404).json({ message: "File not found." });
     }
 
-    console.error("ATS API request failed.", error instanceof Error ? error.name : "UnknownError");
+    console.error(
+      "ATS API request failed.",
+      error instanceof Error ? error.name : "UnknownError",
+      error?.code ?? "",
+      error instanceof Error ? error.message : "",
+    );
     return res.status(500).json({ message: "The request could not be completed." });
   });
 
