@@ -29,6 +29,7 @@ import { ModulePage } from "@/components/ats/module-page";
 import { RecordDrawer } from "@/components/ats/record-drawer";
 import { WorkspaceSidebar, type WorkspaceUser } from "@/components/ats/workspace-sidebar";
 import { WorkspaceTopbar } from "@/components/ats/workspace-topbar";
+import { applyBrandingCssVars, DEFAULT_BRANDING, loadWorkspaceBranding, resolveIsDark, saveWorkspaceBranding, type WorkspaceBranding } from "@/lib/workspace-branding";
 import { ANALYTICS_MODULES } from "@/lib/ats-analytics";
 import { defaultRows, sections, type BenchRecord, type CandidateRecord, type CompanyRecord, type CustomFieldValues, type FormConfig, type H1BRecord, type HotlistRecord, type InterviewRecord, type OfferRecord, type PlacementRecord, type RecordActivity, type RecordRow, type RequirementRecord, type SectionId, type SubmissionRecord } from "@/lib/ats-data";
 import { createBench, createCandidate, createCompany, createH1B, createHotlist, createInterview, createOffer, createRecord as createRecordRequest, createRequirement, createSubmission, deleteRecord as deleteRecordRequest, getBench, getCandidate, getCompany, getFormConfigs, getH1B, getHotlist, getInterview, getMyAccess, getOffer, getPlacement, getRecords, getRequirement, getSubmission, startPlacement as startPlacementRequest, updateBench, updateCandidate, updateCompany, updateH1B, updateHotlist, updateInterview, updateOffer, updatePlacement as updatePlacementRequest, updateRecord as updateRecordRequest, updateRequirement, updateSubmission, type RecordChanges } from "@/lib/ats-api";
@@ -47,6 +48,7 @@ export default function AtsWorkspace({
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
+  const [branding, setBranding] = useState<WorkspaceBranding>(DEFAULT_BRANDING);
   const [selectedRecord, setSelectedRecord] = useState<RecordRow | null>(null);
   const [selectedCompany, setSelectedCompany] = useState<CompanyRecord | null>(null);
   const [isCompanyFormOpen, setIsCompanyFormOpen] = useState(false);
@@ -84,6 +86,27 @@ export default function AtsWorkspace({
     } catch {
       // Keep the last working configuration if a refresh fails.
     }
+  }
+
+  useEffect(() => {
+    const loaded = loadWorkspaceBranding();
+    setBranding(loaded);
+    applyBrandingCssVars(loaded);
+    setDarkMode(resolveIsDark(loaded.themeMode));
+  }, []);
+
+  function updateBranding(next: WorkspaceBranding) {
+    setBranding(next);
+    applyBrandingCssVars(next);
+    setDarkMode(resolveIsDark(next.themeMode));
+  }
+
+  function toggleTheme() {
+    const nextDark = !darkMode;
+    setDarkMode(nextDark);
+    const nextBranding: WorkspaceBranding = { ...branding, themeMode: nextDark ? "dark" : "light" };
+    setBranding(nextBranding);
+    saveWorkspaceBranding(nextBranding);
   }
 
   useEffect(() => {
@@ -625,6 +648,7 @@ export default function AtsWorkspace({
     <WorkspaceSidebar
       activeSection={activeSection}
       user={workspaceUser}
+      branding={branding}
       isMobileNavOpen={isMobileNavOpen}
       onNavigate={navigate}
       onCloseMobileNav={() => setIsMobileNavOpen(false)}
@@ -637,7 +661,7 @@ export default function AtsWorkspace({
         search={search}
         darkMode={darkMode}
         onSearchChange={setSearch}
-        onToggleTheme={() => setDarkMode((current) => !current)}
+        onToggleTheme={toggleTheme}
         onOpenMobileNav={() => setIsMobileNavOpen(true)}
       />
       <div className="page-scroll">
@@ -657,7 +681,7 @@ export default function AtsWorkspace({
             : activeSection === "Roles & Users" && user.role === "admin"
               ? <section className="master-data-page"><div className="module-heading"><div><div className="breadcrumb">Operations <span>›</span> Roles &amp; Users</div><h1>Roles &amp; Users</h1><p>Create accounts, define custom role profiles, and control per-module permissions.</p></div></div><RoleAccessManager /></section>
             : activeSection === "Admin" && user.role === "admin"
-            ? <MasterDataManager />
+            ? <MasterDataManager branding={branding} onBrandingChange={updateBranding} />
             : <ModulePage key={activeSection} section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} onClearSearch={() => setSearch("")} />}
         <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Powered by AWS Amplify Gen 3 & PostgreSQL 17"}</span><span>Recruiting workspace</span></footer>
       </div>
