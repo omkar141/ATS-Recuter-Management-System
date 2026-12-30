@@ -7,6 +7,13 @@ function isAdministrator(req) {
   return req.session?.user?.role === "admin";
 }
 
+function throwIfDataError(error, fallback) {
+  if (!error) return;
+  const err = new Error(error.message || fallback);
+  err.code = error.code;
+  throw err;
+}
+
 export function createMasterDataRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
@@ -26,11 +33,7 @@ export function createMasterDataRouter(pool, requireSession) {
       if (!includeInactive) builder = builder.eq("is_active", true);
       if (key) builder = builder.eq("list_key", key);
       const { data: rows, error } = await builder;
-      if (error) {
-        const err = new Error(error.message || "Failed to load master data.");
-        err.code = error.code;
-        throw err;
-      }
+      throwIfDataError(error, "Failed to load master data.");
       const mapped = (rows ?? []).map((row) => ({
         id: row.id,
         key: row.list_key,
@@ -78,6 +81,30 @@ export function createMasterDataRouter(pool, requireSession) {
     const normalizedKey = key.trim().toLowerCase();
     const normalizedValue = value.trim();
     const normalizedLabel = label.trim();
+    const id = randomUUID();
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existingRows, error: listErr } = await client
+        .from("ats_master_data")
+        .select("value, label, position")
+        .eq("list_key", normalizedKey);
+      throwIfDataError(listErr, "Failed to validate master data list.");
+      const duplicate = (existingRows ?? []).some(
+        (r) => r.value.toLowerCase() === normalizedValue.toLowerCase() || r.label.toLowerCase() === normalizedLabel.toLowerCase(),
+      );
+      if (duplicate) {
+        return res.status(409).json({ message: "That value or label already exists in this dropdown list." });
+      }
+      const nextPosition = (existingRows ?? []).reduce((max, r) => Math.max(max, Number(r.position ?? -1)), -1) + 1;
+      const { error: insErr } = await client
+        .from("ats_master_data")
+        .insert({ id, list_key: normalizedKey, value: normalizedValue, label: normalizedLabel, position: nextPosition, is_active: true });
+      if (isPgUniqueViolation(insErr)) return res.status(409).json({ message: "That value already exists in this list." });
+      throwIfDataError(insErr, "Failed to add master data value.");
+      return res.status(201).json({ id, key: normalizedKey, value: normalizedValue, label: normalizedLabel, is_active: true });
+    }
+
     const [existingRows] = await pool.execute(
       "SELECT id FROM ats_master_data WHERE list_key = ? AND (LOWER(value) = LOWER(?) OR LOWER(label) = LOWER(?)) LIMIT 1",
       [normalizedKey, normalizedValue, normalizedLabel],
@@ -89,7 +116,6 @@ export function createMasterDataRouter(pool, requireSession) {
       "SELECT COALESCE(MAX(position), -1) + 1 AS next_position FROM ats_master_data WHERE list_key = ?",
       [normalizedKey],
     );
-    const id = randomUUID();
     try {
       await pool.execute(
         "INSERT INTO ats_master_data (id, list_key, value, label, position) VALUES (?, ?, ?, ?, ?)",
@@ -117,6 +143,39 @@ export function createMasterDataRouter(pool, requireSession) {
         return res.status(400).json({ message: "Active state must be true or false." });
       }
     }
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: current, error: findErr } = await client
+        .from("ats_master_data")
+        .select("id, list_key")
+        .eq("id", req.params.id)
+        .maybeSingle();
+      throwIfDataError(findErr, "Failed to find master data value.");
+      if (!current) return res.status(404).json({ message: "Master data value not found." });
+
+      const labelEntry = entries.find(([key]) => key === "label");
+      if (labelEntry) {
+        const { data: siblings } = await client
+          .from("ats_master_data")
+          .select("id, label")
+          .eq("list_key", current.list_key);
+        const dup = (siblings ?? []).some(
+          (r) => r.id !== req.params.id && r.label.toLowerCase() === labelEntry[1].trim().toLowerCase(),
+        );
+        if (dup) {
+          return res.status(409).json({ message: "Another option in this list already uses that label." });
+        }
+      }
+      const patch = Object.fromEntries(entries.map(([key, value]) => [key, key === "label" ? value.trim() : value]));
+      const { error: updErr } = await client
+        .from("ats_master_data")
+        .update(patch)
+        .eq("id", req.params.id);
+      throwIfDataError(updErr, "Failed to update master data value.");
+      return res.status(204).end();
+    }
+
     const labelEntry = entries.find(([key]) => key === "label");
     if (labelEntry) {
       const [current] = await pool.execute("SELECT list_key FROM ats_master_data WHERE id = ? LIMIT 1", [req.params.id]);

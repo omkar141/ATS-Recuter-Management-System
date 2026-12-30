@@ -395,6 +395,12 @@ export function createAccessRole(input: Pick<AccessRole, "role_key" | "name" | "
 export function updateAccessRole(roleKey: string, input: Partial<Pick<AccessRole, "name" | "description" | "permissions">>) {
   return request<{ ok: true }>(`/access/roles/${encodeURIComponent(roleKey)}`, { method: "PATCH", body: JSON.stringify(input) });
 }
+export function deleteAccessRole(roleKey: string) {
+  return request<void>(`/access/roles/${encodeURIComponent(roleKey)}`, { method: "DELETE" });
+}
+export function createAccessUser(input: { name: string; email: string; password: string; roleKey: string }) {
+  return request<AccessUser>("/access/users", { method: "POST", body: JSON.stringify(input) });
+}
 export function assignUserAccessRole(userId: string, roleKey: string | null) {
   return request<void>(`/access/users/${encodeURIComponent(userId)}/role`, { method: "PUT", body: JSON.stringify({ roleKey }) });
 }

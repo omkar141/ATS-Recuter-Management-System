@@ -11,6 +11,8 @@ import {
   ListTodo,
   Send,
   Settings2,
+  ShieldCheck,
+  SlidersHorizontal,
   UsersRound,
   UserRoundCheck,
 } from "lucide-react";
@@ -28,6 +30,8 @@ export type SectionId =
   | "H1B"
   | "Placements"
   | "Reports"
+  | "Form Builder"
+  | "Roles & Users"
   | "Admin";
 
 export type FormFieldType =
@@ -666,15 +670,33 @@ export const sections: SectionConfig[] = [
     ],
   },
   {
+    id: "Form Builder",
+    group: "Operations",
+    icon: SlidersHorizontal,
+    description: "Customize forms, add or remove fields, and manage dropdown lists per module.",
+    action: "",
+    columns: ["Module", "Fields", "Version", "Updated"],
+    rows: [],
+  },
+  {
+    id: "Roles & Users",
+    group: "Operations",
+    icon: ShieldCheck,
+    description: "Create workspace users, define custom roles, and manage module permissions.",
+    action: "",
+    columns: ["User", "Role", "Email", "Status"],
+    rows: [],
+  },
+  {
     id: "Admin",
     group: "Operations",
     icon: Settings2,
-    description: "Configure forms, roles, users, and workspace services.",
+    description: "Configure outgoing email (SMTP) and workspace services.",
     action: "",
     columns: ["Setting", "Description", "Status", "Last updated"],
     rows: [
-      { id: "ADM-001", name: "Users & access", detail: "Invites, teams, roles, and permission grants", status: "12 active users", owner: "Super Admin", updated: "Today" },
-      { id: "ADM-002", name: "Master data", detail: "Skills, sources, visa types, and stages", status: "6 lists", owner: "Super Admin", updated: "Dec 26" },
+      { id: "ADM-001", name: "Users & access", detail: "Invites, teams, roles, and permission grants", status: "Active", owner: "Super Admin", updated: "Today" },
+      { id: "ADM-002", name: "Master data", detail: "Skills, sources, visa types, and stages", status: "Active", owner: "Super Admin", updated: "Dec 26" },
       { id: "ADM-003", name: "Audit log", detail: "Access and business activity history", status: "Available", owner: "Super Admin", updated: "Today" },
     ],
   },

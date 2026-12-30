@@ -7,6 +7,13 @@ function isAdmin(req) {
   return req.session?.user?.role === "admin";
 }
 
+function throwIfDataError(error, fallback) {
+  if (!error) return;
+  const err = new Error(error.message || fallback);
+  err.code = error.code;
+  throw err;
+}
+
 export function createFormConfigsRouter(pool, requireSession) {
   const router = express.Router();
   router.use(requireSession);
@@ -15,9 +22,10 @@ export function createFormConfigsRouter(pool, requireSession) {
     const configs = {};
     if (isAmplifyDataApiEnabled()) {
       const client = getAmplifyServiceClient();
-      const { data: rows } = await client
+      const { data: rows, error } = await client
         .from("ats_form_configs")
         .select("module, config, version");
+      throwIfDataError(error, "Failed to load form configurations.");
       const byModule = new Map((rows ?? []).map((row) => [row.module, row]));
       for (const moduleName of FORM_MODULES) {
         if (moduleName === "H1B" && !isAdmin(req)) continue;
@@ -46,6 +54,18 @@ export function createFormConfigsRouter(pool, requireSession) {
     if (moduleName === "H1B" && !isAdmin(req)) {
       return res.status(403).json({ message: "H1B form configuration is restricted to administrators." });
     }
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: stored, error } = await client
+        .from("ats_form_configs")
+        .select("config, version")
+        .eq("module", moduleName)
+        .maybeSingle();
+      throwIfDataError(error, "Failed to load module form configuration.");
+      if (!stored) return res.json(getDefaultFormConfig(moduleName));
+      const raw = typeof stored.config === "string" ? JSON.parse(stored.config) : stored.config;
+      return res.json(normalizeFormConfig(moduleName, { ...raw, version: stored.version }));
+    }
     return res.json(await loadFormConfig(pool, moduleName));
   });
 
@@ -63,7 +83,34 @@ export function createFormConfigsRouter(pool, requireSession) {
       return res.status(400).json({ message: validated.error });
     }
 
-    const payload = JSON.stringify({ fields: validated.fields, removedFields: validated.removedFields });
+    const configObj = { fields: validated.fields, removedFields: validated.removedFields };
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing, error: readErr } = await client
+        .from("ats_form_configs")
+        .select("version")
+        .eq("module", moduleName)
+        .maybeSingle();
+      throwIfDataError(readErr, "Failed to read existing form configuration.");
+
+      const nextVersion = existing ? Number(existing.version ?? 1) + 1 : 1;
+      const { error: saveErr } = await client
+        .from("ats_form_configs")
+        .upsert(
+          {
+            module: moduleName,
+            config: configObj,
+            version: nextVersion,
+            updated_by: req.session.user.id,
+          },
+          { onConflict: "module" },
+        );
+      throwIfDataError(saveErr, "Failed to save form configuration.");
+      return res.json(normalizeFormConfig(moduleName, { ...configObj, version: nextVersion }));
+    }
+
+    const payload = JSON.stringify(configObj);
     await pool.execute(
       `INSERT INTO ats_form_configs (module, config, version, updated_by)
        VALUES (?, ?::jsonb, 1, ?)
@@ -86,6 +133,15 @@ export function createFormConfigsRouter(pool, requireSession) {
     const moduleName = req.params.module;
     if (!FORM_MODULES.includes(moduleName)) {
       return res.status(404).json({ message: "Form module not found." });
+    }
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { error } = await client
+        .from("ats_form_configs")
+        .delete()
+        .eq("module", moduleName);
+      throwIfDataError(error, "Failed to reset form configuration.");
+      return res.json(getDefaultFormConfig(moduleName));
     }
     await pool.execute("DELETE FROM ats_form_configs WHERE module = ?", [moduleName]);
     return res.json(getDefaultFormConfig(moduleName));
