@@ -27,7 +27,7 @@ function getAtsApp(): ExpressApp {
 
 async function dispatchToExpress(request: Request): Promise<Response> {
   await connection();
-  if (!process.env.DATABASE_URL && !process.env.PGHOST && !process.env.AMPLIFY_DATABASE_HOST) {
+  if (!process.env.AMPLIFY_BACKEND_URL && !process.env.DATABASE_URL && !process.env.PGHOST && !process.env.AMPLIFY_DATABASE_HOST) {
     return Response.json(
       { message: "DATABASE_URL is not configured for this deployment." },
       { status: 503 },

@@ -1,6 +1,7 @@
 import express from "express";
 import { FORM_MODULES, getDefaultFormConfig } from "../db/form-defaults.js";
 import { loadFormConfig, normalizeFormConfig, validateFormConfigPayload } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
 
 function isAdmin(req) {
   return req.session?.user?.role === "admin";
@@ -12,6 +13,24 @@ export function createFormConfigsRouter(pool, requireSession) {
 
   router.get("/", async (req, res) => {
     const configs = {};
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: rows } = await client
+        .from("ats_form_configs")
+        .select("module, config, version");
+      const byModule = new Map((rows ?? []).map((row) => [row.module, row]));
+      for (const moduleName of FORM_MODULES) {
+        if (moduleName === "H1B" && !isAdmin(req)) continue;
+        const stored = byModule.get(moduleName);
+        if (stored) {
+          const raw = typeof stored.config === "string" ? JSON.parse(stored.config) : stored.config;
+          configs[moduleName] = normalizeFormConfig(moduleName, { ...raw, version: stored.version });
+        } else {
+          configs[moduleName] = getDefaultFormConfig(moduleName);
+        }
+      }
+      return res.json(configs);
+    }
     for (const moduleName of FORM_MODULES) {
       if (moduleName === "H1B" && !isAdmin(req)) continue;
       configs[moduleName] = await loadFormConfig(pool, moduleName);

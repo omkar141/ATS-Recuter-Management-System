@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isPgForeignKeyViolation } from "../db/pg-adapter.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
 
 const MODULES = new Set([
   "My Work",
@@ -70,6 +71,50 @@ export function createRecordsRouter(pool, requireSession) {
     if (!moduleAllowed(req, moduleName, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${moduleName}.` });
 
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      let builder = client
+        .from("ats_records")
+        .select("id, module, name, detail, email, status, owner, updated_at")
+        .eq("module", moduleName)
+        .order("updated_at", { ascending: false })
+        .limit(500);
+      if (search) {
+        const pattern = `%${search.slice(0, 100)}%`;
+        builder = builder.or(`name.ilike.${pattern},detail.ilike.${pattern},email.ilike.${pattern},status.ilike.${pattern}`);
+      }
+      const { data: recordRows, error } = await builder;
+      if (error) {
+        const err = new Error(error.message || "Failed to load ATS records.");
+        err.code = error.code;
+        throw err;
+      }
+      const companyIds = (recordRows ?? []).filter((r) => r.module === "Clients & Vendors").map((r) => r.id);
+      const entityTypeById = new Map();
+      if (companyIds.length > 0) {
+        const { data: companyRows } = await client
+          .from("ats_companies")
+          .select("record_id, entity_type")
+          .in("record_id", companyIds);
+        for (const row of companyRows ?? []) {
+          entityTypeById.set(row.record_id, row.entity_type);
+        }
+      }
+      const mapped = (recordRows ?? []).map((row) => recordFromRow({
+        id: row.id,
+        module: row.module,
+        name: row.name,
+        detail: row.detail,
+        email: row.email,
+        status: row.status,
+        owner: row.owner,
+        updated: row.updated_at,
+        entity_type: entityTypeById.get(row.id) ?? null,
+      }));
+      return res.json(mapped);
+    }
+
     const values = [moduleName];
     let query = `${selectRecord} WHERE r.module = ?`;
     if (search) {
@@ -84,6 +129,45 @@ export function createRecordsRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: row, error } = await client
+        .from("ats_records")
+        .select("id, module, name, detail, email, status, owner, updated_at")
+        .eq("id", req.params.id)
+        .maybeSingle();
+      if (error) {
+        const err = new Error(error.message || "Failed to load ATS record.");
+        err.code = error.code;
+        throw err;
+      }
+      if (!row) return res.status(404).json({ message: "Record not found." });
+      if (row.module === "H1B" && req.session.user.role !== "admin") {
+        return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+      }
+      if (!moduleAllowed(req, row.module, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${row.module}.` });
+      let entityType = null;
+      if (row.module === "Clients & Vendors") {
+        const { data: company } = await client
+          .from("ats_companies")
+          .select("entity_type")
+          .eq("record_id", row.id)
+          .maybeSingle();
+        entityType = company?.entity_type ?? null;
+      }
+      return res.json(recordFromRow({
+        id: row.id,
+        module: row.module,
+        name: row.name,
+        detail: row.detail,
+        email: row.email,
+        status: row.status,
+        owner: row.owner,
+        updated: row.updated_at,
+        entity_type: entityType,
+      }));
+    }
+
     const [rows] = await pool.execute(`${selectRecord} WHERE r.id = ? LIMIT 1`, [req.params.id]);
     if (rows.length === 0) return res.status(404).json({ message: "Record not found." });
     if (rows[0].module === "H1B" && req.session.user.role !== "admin") {
@@ -94,6 +178,38 @@ export function createRecordsRouter(pool, requireSession) {
   });
 
   router.get("/:id/activity", async (req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: record } = await client
+        .from("ats_records")
+        .select("id, module")
+        .eq("id", req.params.id)
+        .maybeSingle();
+      if (!record) return res.status(404).json({ message: "Record not found." });
+      if (record.module === "H1B" && req.session.user.role !== "admin") {
+        return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+      }
+      if (!moduleAllowed(req, record.module, "view")) return res.status(403).json({ message: `Your assigned role does not allow view access to ${record.module}.` });
+      const { data: actRows, error } = await client
+        .from("ats_record_activity")
+        .select("id, action, actor_name, changes, created_at")
+        .eq("record_id", req.params.id)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (error) {
+        const err = new Error(error.message || "Failed to load activity.");
+        err.code = error.code;
+        throw err;
+      }
+      return res.json((actRows ?? []).map((row) => activityFromRow({
+        id: row.id,
+        action: row.action,
+        actor: row.actor_name,
+        changes: row.changes,
+        createdAt: row.created_at,
+      })));
+    }
+
     const [records] = await pool.execute("SELECT id, module FROM ats_records WHERE id = ? LIMIT 1", [req.params.id]);
     if (records.length === 0) return res.status(404).json({ message: "Record not found." });
     if (records[0].module === "H1B" && req.session.user.role !== "admin") {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
 import { isPgUniqueViolation } from "../db/pg-adapter.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
 
 function isAdministrator(req) {
   return req.session?.user?.role === "admin";
@@ -13,6 +14,40 @@ export function createMasterDataRouter(pool, requireSession) {
   router.get("/", async (req, res) => {
     const key = typeof req.query.key === "string" ? req.query.key.trim() : "";
     const includeInactive = req.query.includeInactive === "true" && isAdministrator(req);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      let builder = client
+        .from("ats_master_data")
+        .select("id, list_key, value, label, position, is_active")
+        .order("list_key", { ascending: true })
+        .order("position", { ascending: true })
+        .order("label", { ascending: true });
+      if (!includeInactive) builder = builder.eq("is_active", true);
+      if (key) builder = builder.eq("list_key", key);
+      const { data: rows, error } = await builder;
+      if (error) {
+        const err = new Error(error.message || "Failed to load master data.");
+        err.code = error.code;
+        throw err;
+      }
+      const mapped = (rows ?? []).map((row) => ({
+        id: row.id,
+        key: row.list_key,
+        value: row.value,
+        label: row.label,
+        position: row.position,
+        is_active: Boolean(row.is_active),
+      }));
+      if (key) return res.json(mapped);
+      const lists = {};
+      for (const row of mapped) {
+        lists[row.key] ??= [];
+        lists[row.key].push({ id: row.id, value: row.value, label: row.label, is_active: row.is_active });
+      }
+      return res.json(lists);
+    }
+
     const values = [];
     let query = "SELECT id, list_key AS `key`, value, label, position, is_active FROM ats_master_data WHERE 1 = 1";
     if (!includeInactive) query += " AND is_active = TRUE";

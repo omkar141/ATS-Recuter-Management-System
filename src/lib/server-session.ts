@@ -7,6 +7,7 @@ import {
 } from "@/lib/amplify-backend";
 import { getAuth } from "@/lib/auth";
 import { db } from "@/lib/database";
+import { getAmplifyServiceClient } from "../../backend/lib/amplify-data.js";
 
 export type NormalizedSession = {
   user: {
@@ -34,7 +35,21 @@ async function resolveRole(userId: string, fallbackRole: string): Promise<string
   }
 
   // 2. Check custom ATS role assignment in public.ats_user_access_roles.
-  if (process.env.DATABASE_URL) {
+  if (isAmplifyManagedAuthEnabled()) {
+    try {
+      const client = getAmplifyServiceClient();
+      if (client) {
+        const { data: row } = await client
+          .from("ats_user_access_roles")
+          .select("role_key")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (row?.role_key === "admin" || row?.role_key === "superadmin") return "admin";
+      }
+    } catch {
+      // Keep fallback role if Data API is temporarily unavailable.
+    }
+  } else if (process.env.DATABASE_URL) {
     try {
       const [rows] = await db.execute(
         "SELECT role_key FROM ats_user_access_roles WHERE user_id = ? LIMIT 1",
