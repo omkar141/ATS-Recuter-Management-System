@@ -3,7 +3,103 @@ import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
-import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { applyFieldPermissions, loadFormConfig, normalizeFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { getDefaultFormConfig } from "../db/form-defaults.js";
+
+function throwIfDataError(error, fallback) {
+  if (!error) return;
+  const err = new Error(error.message || fallback);
+  err.code = error.code;
+  throw err;
+}
+
+async function loadFormConfigAny(pool, moduleName) {
+  if (isAmplifyDataApiEnabled()) {
+    const client = getAmplifyServiceClient();
+    const { data: stored } = await client
+      .from("ats_form_configs")
+      .select("config, version")
+      .eq("module", moduleName)
+      .maybeSingle();
+    if (!stored) return getDefaultFormConfig(moduleName);
+    const raw = typeof stored.config === "string" ? JSON.parse(stored.config) : stored.config;
+    return normalizeFormConfig(moduleName, { ...raw, version: stored.version });
+  }
+  return loadFormConfig(pool, moduleName);
+}
+
+async function readBenchAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: b, error } = await client
+    .from("ats_bench_profiles")
+    .select("record_id, candidate_id, bench_start_date, skills, work_auth, location, availability, marketer_id, status, notes, version, is_draft, updated_by")
+    .eq("record_id", id)
+    .maybeSingle();
+  throwIfDataError(error, "Failed to load bench profile.");
+  if (!b) return null;
+  const [{ data: r }, { data: c }] = await Promise.all([
+    client.from("ats_records").select("id, module, name, detail, status, owner, custom_fields, updated_at").eq("id", id).maybeSingle(),
+    b.candidate_id ? client.from("ats_candidates").select("first_name, last_name").eq("record_id", b.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  return {
+    id: r?.id ?? b.record_id,
+    module: r?.module ?? "Bench",
+    name: r?.name ?? "",
+    detail: r?.detail ?? "",
+    status: b.status,
+    owner: r?.owner ?? "",
+    custom_fields: parseCustomFields(r?.custom_fields),
+    updated: isoDateTime(r?.updated_at),
+    candidate_id: b.candidate_id,
+    candidate_name: [c?.first_name, c?.last_name].filter(Boolean).join(" "),
+    bench_start_date: isoDate(b.bench_start_date),
+    skills: b.skills,
+    work_auth: b.work_auth,
+    location: b.location,
+    availability: b.availability,
+    marketer_id: b.marketer_id,
+    notes: b.notes,
+    version: Number(b.version),
+    is_draft: Boolean(b.is_draft),
+    updated_by: b.updated_by,
+  };
+}
+
+async function readHotlistAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: h, error } = await client
+    .from("ats_hotlists")
+    .select("record_id, title, description, criteria, candidate_ids, status, scheduled_at, consent_confirmed, version, updated_by")
+    .eq("record_id", id)
+    .maybeSingle();
+  throwIfDataError(error, "Failed to load hotlist.");
+  if (!h) return null;
+  const { data: r } = await client
+    .from("ats_records")
+    .select("id, module, name, detail, owner, custom_fields, updated_at")
+    .eq("id", id)
+    .maybeSingle();
+  const candidateIds = typeof h.candidate_ids === "string" ? JSON.parse(h.candidate_ids) : (h.candidate_ids ?? []);
+  return {
+    id: r?.id ?? h.record_id,
+    module: r?.module ?? "Hotlists",
+    name: r?.name ?? h.title,
+    detail: r?.detail ?? "",
+    custom_fields: parseCustomFields(r?.custom_fields),
+    title: h.title,
+    description: h.description,
+    criteria: h.criteria,
+    candidate_ids: candidateIds,
+    status: h.status,
+    scheduled_at: isoDateTime(h.scheduled_at),
+    consent_confirmed: Boolean(h.consent_confirmed),
+    version: Number(h.version),
+    owner: r?.owner ?? "",
+    updated: isoDateTime(r?.updated_at),
+    updated_by: h.updated_by,
+  };
+}
 
 const benchStatuses = ["Available", "Marketing", "Interviewing", "Placed", "Inactive"];
 const hotlistStatuses = ["Draft", "Scheduled", "Completed", "Cancelled"];
@@ -128,6 +224,36 @@ export function createBenchRouter(pool, requireSession) {
   router.use(requireSession);
   router.use(requireModuleAccess("Bench"));
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: candRows, error } = await client
+        .from("ats_candidates")
+        .select("record_id, first_name, last_name, work_auth, city, state, availability, primary_skills")
+        .eq("is_draft", false)
+        .order("last_name", { ascending: true })
+        .order("first_name", { ascending: true })
+        .limit(1000);
+      throwIfDataError(error, "Failed to load candidate lookups.");
+      const candidates = formatSkillList((candRows ?? []).map((c) => ({
+        id: c.record_id,
+        name: [c.first_name, c.last_name].filter(Boolean).join(" "),
+        work_auth: c.work_auth,
+        city: c.city,
+        state: c.state,
+        availability: c.availability,
+        skills: c.primary_skills,
+      })));
+      let users = [];
+      try {
+        const { createServerAdmin } = await import("@aws-amplifygen3/auth-js/server");
+        const admin = createServerAdmin({ baseUrl: `${process.env.AMPLIFY_BACKEND_URL.trim().replace(/\/+$/, "")}/auth` });
+        const listed = await admin.listUsers({ limit: 1000, offset: 0 });
+        users = (listed.data?.users ?? []).map((u) => ({ id: u.id, name: u.name ?? u.email ?? "User" }));
+      } catch {
+        users = [];
+      }
+      return res.json({ candidates, users });
+    }
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,
        c.work_auth, c.city, c.state, c.availability, c.primary_skills::text AS skills
@@ -138,14 +264,14 @@ export function createBenchRouter(pool, requireSession) {
     return res.json({ candidates: formatSkillList(candidates), users });
   });
   router.get("/:id", async (req, res) => {
-    const record = await readBench(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await readBenchAmplify(req.params.id) : await readBench(pool, req.params.id);
     return record ? res.json(record) : res.status(404).json({ message: "Bench profile not found." });
   });
   router.post("/", async (req, res) => {
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Available";
-    const formConfig = await loadFormConfig(pool, "Bench");
+    const formConfig = await loadFormConfigAny(pool, "Bench");
     const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role });
     Object.assign(data, permitted.data);
     const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: req.session.user.role, draft });
@@ -153,6 +279,39 @@ export function createBenchRouter(pool, requireSession) {
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const candidateRes = data.candidate_id
+        ? await client.from("ats_records").select("id, name").eq("id", data.candidate_id).maybeSingle()
+        : { data: null };
+      if ((data.candidate_id || !draft) && !candidateRes.data) {
+        return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: { candidate_id: "Choose a saved candidate." } });
+      }
+      const candidateName = candidateRes.data?.name ?? "Draft bench profile";
+      const status = draft ? "Draft" : data.status;
+      const { error: recErr } = await client.from("ats_records").insert({
+        id, module: "Bench", name: candidateName, detail: data.skills ?? "", status,
+        owner: user.name, created_by: user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(recErr, "Failed to create bench record.");
+      const { error: benchErr } = await client.from("ats_bench_profiles").insert({
+        record_id: id, candidate_id: data.candidate_id || null,
+        bench_start_date: data.bench_start_date || new Date().toISOString().slice(0, 10),
+        skills: data.skills || null, work_auth: data.work_auth || null,
+        location: data.location || null, availability: data.availability || null,
+        marketer_id: data.marketer_id || null, status: draft ? "Available" : data.status,
+        notes: data.notes || null, version: 1, is_draft: draft, updated_by: user.id,
+      });
+      throwIfDataError(benchErr, "Failed to create bench profile.");
+      await client.from("ats_record_activity").insert({
+        id: randomUUID(), record_id: id, module: "Bench", action: "created",
+        actor_id: user.id, actor_name: user.name,
+        changes: { candidate_id: { from: null, to: data.candidate_id ?? null }, status: { from: null, to: status } },
+      });
+      return res.status(201).json(await readBenchAmplify(id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [candidates] = data.candidate_id ? await connection.execute(
         "SELECT c.record_id, r.name FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? AND c.is_draft = FALSE LIMIT 1",
@@ -194,7 +353,52 @@ export function createBenchRouter(pool, requireSession) {
     const errors = validateBench(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
-    const formConfig = await loadFormConfig(pool, "Bench");
+    const formConfig = await loadFormConfigAny(pool, "Bench");
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client
+        .from("ats_bench_profiles")
+        .select("version, status, candidate_id")
+        .eq("record_id", req.params.id)
+        .maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Bench profile not found." });
+      if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(existing.version)) {
+        return res.status(409).json({ message: "This bench profile changed since it was opened. Reload it before saving." });
+      }
+      const { data: recRow } = await client.from("ats_records").select("custom_fields").eq("id", req.params.id).maybeSingle();
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: existing, previousCustomFields: parseCustomFields(recRow?.custom_fields), userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const candidateRes = data.candidate_id
+        ? await client.from("ats_records").select("id, name").eq("id", data.candidate_id).maybeSingle()
+        : { data: null };
+      if ((data.candidate_id || !draft) && !candidateRes.data) {
+        return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: { candidate_id: "Choose a saved candidate." } });
+      }
+      const { error: updErr } = await client.from("ats_bench_profiles").update({
+        candidate_id: data.candidate_id || null,
+        bench_start_date: data.bench_start_date || new Date().toISOString().slice(0, 10),
+        skills: data.skills || null, work_auth: data.work_auth || null,
+        location: data.location || null, availability: data.availability || null,
+        marketer_id: data.marketer_id || null, status: draft ? "Available" : data.status,
+        notes: data.notes || null, version: Number(existing.version) + 1, is_draft: draft, updated_by: user.id,
+      }).eq("record_id", req.params.id);
+      throwIfDataError(updErr, "Failed to update bench profile.");
+      await client.from("ats_records").update({
+        name: candidateRes.data?.name ?? "Draft bench profile",
+        detail: data.skills ?? "",
+        status: draft ? "Draft" : data.status,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await client.from("ats_record_activity").insert({
+        id: randomUUID(), record_id: req.params.id, module: "Bench", action: "updated",
+        actor_id: user.id, actor_name: user.name,
+        changes: { candidate_id: { from: existing.candidate_id, to: data.candidate_id ?? null }, status: { from: existing.status, to: data.status } },
+      });
+      return res.json(await readBenchAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT b.version, b.status, b.candidate_id, r.custom_fields FROM ats_bench_profiles b JOIN ats_records r ON r.id = b.record_id WHERE b.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
@@ -245,6 +449,28 @@ export function createHotlistsRouter(pool, requireSession) {
   router.use(requireSession);
   router.use(requireModuleAccess("Hotlists"));
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: candRows, error } = await client
+        .from("ats_candidates")
+        .select("record_id, first_name, last_name, primary_skills, work_auth, city, state, consent_given, do_not_contact")
+        .eq("is_draft", false)
+        .order("last_name", { ascending: true })
+        .order("first_name", { ascending: true })
+        .limit(1000);
+      throwIfDataError(error, "Failed to load hotlist candidate lookups.");
+      const candidates = formatSkillList((candRows ?? []).map((c) => ({
+        id: c.record_id,
+        name: [c.first_name, c.last_name].filter(Boolean).join(" "),
+        skills: c.primary_skills,
+        work_auth: c.work_auth,
+        city: c.city,
+        state: c.state,
+        consent_given: Boolean(c.consent_given),
+        do_not_contact: Boolean(c.do_not_contact),
+      })));
+      return res.json({ candidates });
+    }
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, CONCAT_WS(' ', c.first_name, c.last_name) AS name,
        c.primary_skills::text AS skills, c.work_auth, c.city, c.state,
@@ -255,14 +481,14 @@ export function createHotlistsRouter(pool, requireSession) {
     return res.json({ candidates: formatSkillList(candidates) });
   });
   router.get("/:id", async (req, res) => {
-    const record = await readHotlist(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await readHotlistAmplify(req.params.id) : await readHotlist(pool, req.params.id);
     return record ? res.json(record) : res.status(404).json({ message: "Hotlist not found." });
   });
   router.post("/", async (req, res) => {
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Draft";
-    const formConfig = await loadFormConfig(pool, "Hotlists");
+    const formConfig = await loadFormConfigAny(pool, "Hotlists");
     const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role });
     Object.assign(data, permitted.data);
     const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: req.session.user.role, draft });
@@ -270,6 +496,32 @@ export function createHotlistsRouter(pool, requireSession) {
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const candidateIds = Array.isArray(data.candidate_ids) ? data.candidate_ids : [];
+      const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : "Draft hotlist";
+      const status = draft ? "Draft" : data.status;
+      const detail = `${candidateIds.length} consultant${candidateIds.length === 1 ? "" : "s"}`;
+      const { error: recErr } = await client.from("ats_records").insert({
+        id, module: "Hotlists", name: title, detail, status, owner: user.name, created_by: user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(recErr, "Failed to create hotlist record.");
+      const { error: hotErr } = await client.from("ats_hotlists").insert({
+        record_id: id, title, description: data.description || null, criteria: data.criteria || null,
+        candidate_ids: candidateIds, status,
+        scheduled_at: data.scheduled_at ? new Date(data.scheduled_at).toISOString() : null,
+        consent_confirmed: data.consent_confirmed === true, version: 1, updated_by: user.id,
+      });
+      throwIfDataError(hotErr, "Failed to create hotlist.");
+      await client.from("ats_record_activity").insert({
+        id: randomUUID(), record_id: id, module: "Hotlists", action: "created",
+        actor_id: user.id, actor_name: user.name,
+        changes: { status: { from: null, to: status }, candidate_ids: { from: null, to: candidateIds } },
+      });
+      return res.status(201).json(await readHotlistAmplify(id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const candidateIds = Array.isArray(data.candidate_ids) ? data.candidate_ids : [];
       const campaignOptInOnly = data.status === "Scheduled";
@@ -310,7 +562,47 @@ export function createHotlistsRouter(pool, requireSession) {
     const errors = validateHotlist(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
-    const formConfig = await loadFormConfig(pool, "Hotlists");
+    const formConfig = await loadFormConfigAny(pool, "Hotlists");
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client
+        .from("ats_hotlists")
+        .select("version, status, candidate_ids")
+        .eq("record_id", req.params.id)
+        .maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Hotlist not found." });
+      if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(existing.version)) {
+        return res.status(409).json({ message: "This hotlist changed since it was opened. Reload it before saving." });
+      }
+      const { data: recRow } = await client.from("ats_records").select("custom_fields").eq("id", req.params.id).maybeSingle();
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: existing, previousCustomFields: parseCustomFields(recRow?.custom_fields), userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const candidateIds = Array.isArray(data.candidate_ids) ? data.candidate_ids : [];
+      const title = typeof data.title === "string" && data.title.trim() ? data.title.trim() : "Draft hotlist";
+      const status = draft ? "Draft" : data.status;
+      const { error: updErr } = await client.from("ats_hotlists").update({
+        title, description: data.description || null, criteria: data.criteria || null,
+        candidate_ids: candidateIds, status,
+        scheduled_at: data.scheduled_at ? new Date(data.scheduled_at).toISOString() : null,
+        consent_confirmed: data.consent_confirmed === true,
+        version: Number(existing.version) + 1, updated_by: user.id,
+      }).eq("record_id", req.params.id);
+      throwIfDataError(updErr, "Failed to update hotlist.");
+      await client.from("ats_records").update({
+        name: title, detail: `${candidateIds.length} consultant${candidateIds.length === 1 ? "" : "s"}`, status,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      const prevIds = typeof existing.candidate_ids === "string" ? JSON.parse(existing.candidate_ids) : (existing.candidate_ids ?? []);
+      await client.from("ats_record_activity").insert({
+        id: randomUUID(), record_id: req.params.id, module: "Hotlists", action: "updated",
+        actor_id: user.id, actor_name: user.name,
+        changes: { status: { from: existing.status, to: status }, candidate_ids: { from: prevIds, to: candidateIds } },
+      });
+      return res.json(await readHotlistAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT h.version, h.status, h.candidate_ids, r.custom_fields FROM ats_hotlists h JOIN ats_records r ON r.id = h.record_id WHERE h.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };

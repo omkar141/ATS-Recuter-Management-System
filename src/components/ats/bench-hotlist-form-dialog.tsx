@@ -52,10 +52,9 @@ function valuesFor(record: BenchRecord | HotlistRecord | undefined, defaults: Da
 export function BenchHotlistFormDialog({
   initialBench, initialHotlist, defaultKind = "bench", userRole = "user", benchFormConfig, hotlistFormConfig, onCancel, onSaveBench, onSaveHotlist, onSavedBench, onSavedHotlist,
 }: Props) {
-  const initialKind = initialBench ? "bench" : initialHotlist ? "hotlist" : defaultKind;
-  const [kind, setKind] = useState<"bench" | "hotlist">(initialKind);
+  const kind: "bench" | "hotlist" = initialBench ? "bench" : initialHotlist ? "hotlist" : defaultKind;
   const existing = initialBench ?? initialHotlist;
-  const [data, setData] = useState<Data>(() => valuesFor(existing, initialKind === "bench" ? benchDefaults : hotlistDefaults));
+  const [data, setData] = useState<Data>(() => valuesFor(existing, kind === "bench" ? benchDefaults : hotlistDefaults));
   const [customFields, setCustomFields] = useState<CustomFieldValues>(() => ({ ...(existing?.custom_fields ?? {}) }));
   const [masterData, setMasterData] = useState<Record<string, MasterDataOption[]>>({});
   const [lookups, setLookups] = useState<{ candidates: Array<{ id: string; name: string; work_auth?: string | null; city?: string | null; state?: string | null; availability?: string | null; skills?: string | null; consent_given?: boolean | null; do_not_contact?: boolean }>; users: Array<{ id: string; name: string }> }>({ candidates: [], users: [] });
@@ -119,16 +118,10 @@ export function BenchHotlistFormDialog({
   return <div className="modal-backdrop company-form-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onCancel(); }}>
     <section className="company-form-dialog" role="dialog" aria-modal="true" aria-labelledby="bench-hotlist-heading">
       <header className="company-form-header">
-        <div><h2 id="bench-hotlist-heading">{existing ? `Edit ${kind}` : `Create ${kind}`}</h2><p>{kind === "bench" ? "Track a consultant's availability, skills, and marketing owner." : "Create a consent-confirmed consultant campaign; this saves campaign data but does not send email."}</p></div>
+        <div><h2 id="bench-hotlist-heading">{existing ? (kind === "bench" ? "Edit bench profile" : "Edit hotlist campaign") : (kind === "bench" ? "Add bench profile" : "Create hotlist campaign")}</h2><p>{kind === "bench" ? "Track a consultant's availability, skills, and marketing owner." : "Create a consent-confirmed consultant campaign; this saves campaign data but does not send email."}</p></div>
         <button type="button" className="icon-button" onClick={onCancel} disabled={saving} aria-label="Close form"><X size={19} /></button>
       </header>
       <form className="company-form-body" onSubmit={submit}>
-        {!existing && <label className="company-form-field"><span>Record type</span><select value={kind} onChange={(event) => {
-          const nextKind = event.target.value as "bench" | "hotlist";
-          setKind(nextKind);
-          setData(nextKind === "bench" ? { ...benchDefaults } : { ...hotlistDefaults });
-          setErrors({});
-        }}><option value="bench">Bench profile</option><option value="hotlist">Hotlist campaign</option></select></label>}
         {kind === "bench" ? <>
           <div className="company-form-grid">
             {isConfiguredVisible("candidate_id") && <label className="company-form-field"><span>{configuredLabel("candidate_id", "Candidate")} <b>*</b></span><select required={!initialBench?.is_draft} value={text(data.candidate_id)} onChange={(event) => {
