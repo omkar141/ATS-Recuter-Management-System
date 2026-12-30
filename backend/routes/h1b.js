@@ -4,6 +4,35 @@ import { decryptH1BPersonal, encryptH1BPersonal, maskH1BPersonal } from "../lib/
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 import { parseCustomFields, persistCustomFields, loadFormConfig, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, listWorkspaceUsersAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function getCaseAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: h, error } = await client.from("ats_h1b_cases").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load H1B case.");
+  if (!h) return null;
+  const [parent, documents, costs] = await Promise.all([
+    fetchParentRecordAmplify(id),
+    readChildRowsAmplify("ats_h1b_documents", "case_id", id),
+    readChildRowsAmplify("ats_h1b_costs", "case_id", id),
+  ]);
+  const masked = maskRecord({
+    ...h,
+    id: parent?.id ?? id,
+    name: parent?.name ?? h.legal_name ?? "",
+    status: parent?.status ?? h.stage ?? "Draft",
+    owner: parent?.owner ?? "",
+    updated: parent?.updated_at ?? h.updated_at,
+  });
+  delete masked._encrypted_personal;
+  return {
+    ...masked,
+    custom_fields: parent?.custom_fields ?? {},
+    documents: documents.map(({ case_id, position, ...rest }) => rest),
+    costs: costs.map(({ case_id, position, ...rest }) => ({ ...rest, amount: Number(rest.amount) })),
+  };
+}
 
 const stages = ["Draft", "Lead", "Intake", "LCA", "Petition", "RFE", "Approved", "Joining", "Joined", "On Hold", "Denied", "Dropped", "Closed"];
 const lcaStatuses = ["Draft", "Filed", "Certified", "Denied"];
@@ -187,6 +216,25 @@ export function createH1BRouter(pool, requireSession) {
   router.use(requireSession, requireAdmin);
 
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: recs }, { data: cands }, { data: comps }, { data: reqs }, users] = await Promise.all([
+        client.from("ats_records").select("id, name, module").in("module", ["Candidates", "Clients & Vendors", "Requirements"]).order("name", { ascending: true }).limit(3000),
+        client.from("ats_candidates").select("record_id").eq("is_draft", false).limit(1000),
+        client.from("ats_companies").select("record_id").eq("entity_type", "client").eq("is_draft", false).limit(1000),
+        client.from("ats_requirements").select("record_id").eq("is_draft", false).limit(1000),
+        listWorkspaceUsersAmplify(),
+      ]);
+      const candSet = new Set((cands ?? []).map((r) => r.record_id));
+      const compSet = new Set((comps ?? []).map((r) => r.record_id));
+      const reqSet = new Set((reqs ?? []).map((r) => r.record_id));
+      return res.json({
+        candidates: (recs ?? []).filter((r) => candSet.has(r.id)).map((r) => ({ id: r.id, name: r.name })),
+        clients: (recs ?? []).filter((r) => compSet.has(r.id)).map((r) => ({ id: r.id, name: r.name })),
+        requirements: (recs ?? []).filter((r) => reqSet.has(r.id)).map((r) => ({ id: r.id, name: r.name })),
+        users: users.map((u) => ({ id: u.id, name: u.name })),
+      });
+    }
     const [candidates] = await pool.execute(
       "SELECT c.record_id AS id, r.name FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.is_draft = FALSE ORDER BY r.name LIMIT 1000",
     );
@@ -201,6 +249,24 @@ export function createH1BRouter(pool, requireSession) {
   });
 
   router.get("/", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: cases, error: cErr }, { data: recs, error: rErr }] = await Promise.all([
+        client.from("ats_h1b_cases").select("record_id, legal_name, stage, next_action, next_action_due, encrypted_personal, masked_personal, version, is_draft").order("next_action_due", { ascending: true }).limit(500),
+        client.from("ats_records").select("id, name, status, owner, updated_at").eq("module", "H1B").limit(500),
+      ]);
+      throwIfDataError(cErr || rErr, "Failed to load H1B cases.");
+      const byId = new Map((recs ?? []).map((r) => [r.id, r]));
+      return res.json((cases ?? []).map((h) => {
+        const parent = byId.get(h.record_id);
+        const rec = maskRecord({
+          ...h, id: h.record_id, name: parent?.name ?? h.legal_name ?? "",
+          status: parent?.status ?? h.stage, owner: parent?.owner ?? "", updated: parent?.updated_at,
+        });
+        delete rec._encrypted_personal;
+        return rec;
+      }));
+    }
     const [rows] = await pool.execute(
       `SELECT r.id, r.name, r.status, r.owner, r.updated_at AS updated, h.legal_name, h.stage, h.next_action, h.next_action_due,
        h.encrypted_personal, h.masked_personal, h.version, h.is_draft
@@ -214,7 +280,7 @@ export function createH1BRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
-    const record = await getCase(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await getCaseAmplify(req.params.id) : await getCase(pool, req.params.id);
     if (!record) return res.status(404).json({ message: "H1B case not found." });
     return res.json(record);
   });
@@ -228,13 +294,35 @@ export function createH1BRouter(pool, requireSession) {
     data.owner_id ||= req.session.user.id;
     data.stage ||= draft ? "Draft" : "Lead";
     normalizeH1BInput(data);
-    const formConfig = await loadFormConfig(pool, "H1B");
+    const formConfig = await loadFormConfigAny(pool, "H1B");
     const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role, draft });
     const errors = { ...validate(data, documents, costs, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const encrypted = encryptH1BPersonal(Object.fromEntries(sensitiveFields.map((key) => [key, personal[key] ?? null])));
     const masked = maskH1BPersonal(personal);
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const name = data.legal_name || "H1B case (draft)";
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: "H1B", name, detail: `${data.stage} · ${data.next_action ?? "No next action"}`,
+        status: data.stage, owner: req.session.user.name, created_by: req.session.user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create H1B record.");
+      const hRow = { record_id: id, encrypted_personal: encrypted, masked_personal: masked, version: 1, is_draft: draft, updated_by: req.session.user.id };
+      for (const key of fields) hRow[key] = data[key] ?? null;
+      const { error: hErr } = await client.from("ats_h1b_cases").insert(hRow);
+      throwIfDataError(hErr, "Failed to create H1B case.");
+      await replaceChildRowsAmplify("ats_h1b_documents", "case_id", id, documents, (row) => ({
+        type: row.type, file: row.file ?? null, status: row.status ?? "Needed", expiry: row.expiry || null, verified_by: row.verified_by || null, remarks: row.remarks || null,
+      }));
+      await replaceChildRowsAmplify("ats_h1b_costs", "case_id", id, costs, (row) => ({
+        type: row.type, amount: row.amount, paid_by: row.paid_by || null, paid_date: row.paid_date || null,
+      }));
+      await logActivityAmplify({ recordId: id, module: "H1B", action: "created", actorId: req.session.user.id, actorName: req.session.user.name, changes: { stage: { from: null, to: data.stage } } });
+      return res.status(201).json(await getCaseAmplify(id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateReferences(connection, data, documents);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -269,10 +357,41 @@ export function createH1BRouter(pool, requireSession) {
     data.owner_id ||= req.session.user.id;
     data.stage ||= draft ? "Draft" : "Lead";
     normalizeH1BInput(data);
-    const formConfig = await loadFormConfig(pool, "H1B");
+    const formConfig = await loadFormConfigAny(pool, "H1B");
     const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: req.body?.custom_fields, userRole: req.session.user.role, draft });
     const errors = { ...validate(data, documents, costs, draft), ...dynamicCheck.errors };
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_h1b_cases").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "H1B case not found." });
+      if (Number(req.body?.version) !== Number(existing.version)) {
+        return res.status(409).json({ message: "This H1B case changed since it was opened. Reload it before saving." });
+      }
+      const existingEncrypted = typeof existing.encrypted_personal === "string" ? JSON.parse(existing.encrypted_personal) : existing.encrypted_personal;
+      const priorPersonal = decryptH1BPersonal(existingEncrypted);
+      const mergedPersonal = Object.fromEntries(sensitiveFields.map((key) => [key, Object.hasOwn(personal, key) ? personal[key] : priorPersonal[key] ?? null]));
+      const encrypted = encryptH1BPersonal(mergedPersonal);
+      const masked = maskH1BPersonal(mergedPersonal);
+      const patch = { encrypted_personal: encrypted, masked_personal: masked, version: Number(existing.version) + 1, is_draft: draft, updated_by: req.session.user.id };
+      for (const key of fields) patch[key] = data[key] ?? null;
+      const { error: uErr } = await client.from("ats_h1b_cases").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update H1B case.");
+      await client.from("ats_records").update({
+        name: data.legal_name || "H1B case (draft)",
+        detail: `${data.stage} · ${data.next_action ?? "No next action"}`,
+        status: data.stage,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await replaceChildRowsAmplify("ats_h1b_documents", "case_id", req.params.id, documents, (row) => ({
+        type: row.type, file: row.file ?? null, status: row.status ?? "Needed", expiry: row.expiry || null, verified_by: row.verified_by || null, remarks: row.remarks || null,
+      }));
+      await replaceChildRowsAmplify("ats_h1b_costs", "case_id", req.params.id, costs, (row) => ({
+        type: row.type, amount: row.amount, paid_by: row.paid_by || null, paid_date: row.paid_date || null,
+      }));
+      await logActivityAmplify({ recordId: req.params.id, module: "H1B", action: "updated", actorId: req.session.user.id, actorName: req.session.user.name, changes: { stage: { from: existing.stage, to: data.stage } } });
+      return res.json(await getCaseAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT * FROM ats_h1b_cases WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
@@ -315,6 +434,18 @@ export function createH1BRouter(pool, requireSession) {
     if (!reason || reason.length > 500) return res.status(400).json({ message: "Provide a reason of 1–500 characters for revealing personal data." });
     if (!Array.isArray(requested) || requested.length < 1 || requested.some((field) => !sensitiveFields.includes(field))) {
       return res.status(400).json({ message: "Choose one or more valid personal fields to reveal." });
+    }
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: row } = await client.from("ats_h1b_cases").select("encrypted_personal").eq("record_id", req.params.id).maybeSingle();
+      if (!row) return res.status(404).json({ message: "H1B case not found." });
+      const encrypted = typeof row.encrypted_personal === "string" ? JSON.parse(row.encrypted_personal) : row.encrypted_personal;
+      const personal = decryptH1BPersonal(encrypted);
+      const revealed = Object.fromEntries(requested.map((field) => [field, personal[field] ?? null]));
+      await client.from("ats_h1b_reveal_log").insert({
+        id: randomUUID(), case_id: req.params.id, actor_id: req.session.user.id, reason, fields: requested,
+      });
+      return res.json({ personal: revealed });
     }
     const [rows] = await pool.execute("SELECT encrypted_personal FROM ats_h1b_cases WHERE record_id = ? LIMIT 1", [req.params.id]);
     if (!rows.length) return res.status(404).json({ message: "H1B case not found." });

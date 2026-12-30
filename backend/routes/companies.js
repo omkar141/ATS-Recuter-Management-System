@@ -3,6 +3,46 @@ import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+function sanitizeCompanyField(key, value) {
+  if (dateFields.has(key) && value === "") return null;
+  if (value === undefined) return undefined;
+  return value;
+}
+
+async function readCompanyAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: company, error } = await client.from("ats_companies").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load company.");
+  if (!company) return null;
+  const parent = await fetchParentRecordAmplify(id);
+  const [locations, contacts, contracts] = await Promise.all([
+    readChildRowsAmplify("ats_company_locations", "company_id", id),
+    readChildRowsAmplify("ats_company_contacts", "company_id", id),
+    readChildRowsAmplify("ats_company_contracts", "company_id", id),
+  ]);
+  return {
+    ...company,
+    id: parent?.id ?? id,
+    module: parent?.module ?? moduleName,
+    name: parent?.name ?? "",
+    detail: parent?.detail ?? "",
+    status: parent?.status ?? "Active",
+    owner: parent?.owner ?? "",
+    updated: parent?.updated_at ?? company.updated_at,
+    custom_fields: parent?.custom_fields ?? {},
+    tax_id: maskTaxId(company.tax_id),
+    version: Number(company.version ?? 1),
+    is_draft: Boolean(company.is_draft),
+    repeats: {
+      locations: locations.map(({ company_id, position, ...rest }) => rest),
+      contacts: contacts.map(({ company_id, position, ...rest }) => ({ ...rest, primary_contact: Boolean(rest.primary_contact) })),
+      contracts: contracts.map(({ company_id, position, ...rest }) => rest),
+    },
+  };
+}
 
 const moduleName = "Clients & Vendors";
 const companyFields = [
@@ -328,6 +368,19 @@ export function createCompaniesRouter(pool, requireSession) {
   router.use(requireModuleAccess("Clients & Vendors"));
 
   router.get("/", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: companies, error: cErr }, { data: records, error: rErr }] = await Promise.all([
+        client.from("ats_companies").select("record_id, dba, entity_type").limit(1000),
+        client.from("ats_records").select("id, name").eq("module", moduleName).order("name", { ascending: true }).limit(1000),
+      ]);
+      throwIfDataError(cErr || rErr, "Failed to load companies.");
+      const byId = new Map((companies ?? []).map((c) => [c.record_id, c]));
+      const rows = (records ?? [])
+        .filter((r) => byId.has(r.id))
+        .map((r) => ({ id: r.id, name: r.name, dba: byId.get(r.id).dba, entity_type: byId.get(r.id).entity_type }));
+      return res.json(rows);
+    }
     const [rows] = await pool.execute(
       `SELECT r.id, r.name, c.dba, c.entity_type FROM ats_records r
        JOIN ats_companies c ON c.record_id = r.id ORDER BY r.name LIMIT 1000`,
@@ -336,7 +389,7 @@ export function createCompaniesRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
-    const record = await readCompany(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await readCompanyAmplify(req.params.id) : await readCompany(pool, req.params.id);
     if (!record) return res.status(404).json({ message: "Company record not found." });
     return res.json(record);
   });
@@ -349,7 +402,7 @@ export function createCompaniesRouter(pool, requireSession) {
     }
     const payload = isObject(body.data) ? { ...body.data, repeats: body.repeats ?? {} } : {};
     const draft = body.draft === true;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
     const permitted = applyFieldPermissions({
       config: formConfig,
       data: payload,
@@ -381,6 +434,29 @@ export function createCompaniesRouter(pool, requireSession) {
       ["entity_type", { from: null, to: entityType }],
       ["is_draft", { from: null, to: draft }],
     ]);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: moduleName, name: payload.name?.trim() || "Draft company", detail: mainDetail(payload),
+        status, owner: sessionUser.name, created_by: sessionUser.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create company record.");
+      const companyRow = { record_id: id, entity_type: entityType, version: 1, is_draft: draft, updated_by: sessionUser.id };
+      for (const key of columns) companyRow[key] = sanitizeCompanyField(key, payload[key]);
+      const { error: cErr } = await client.from("ats_companies").insert(companyRow);
+      throwIfDataError(cErr, "Failed to create company details.");
+      for (const [section, def] of Object.entries(repeatDefinitions)) {
+        await replaceChildRowsAmplify(def.table, "company_id", id, repeats[section], (row) => {
+          const out = {};
+          for (const f of def.fields) out[f] = sanitizeCompanyField(f, row[f] ?? (f === "primary_contact" ? false : null));
+          return out;
+        });
+      }
+      await logActivityAmplify({ recordId: id, module: moduleName, action: "created", actorId: sessionUser.id, actorName: sessionUser.name, changes: activityChanges });
+      return res.status(201).json(await readCompanyAmplify(id));
+    }
     const saved = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateCompanyReferences(connection, payload, repeats, null, true);
       if (Object.keys(referenceErrors).length > 0) return { referenceErrors };
@@ -421,7 +497,43 @@ export function createCompaniesRouter(pool, requireSession) {
     if (Object.keys(errors).length > 0) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
 
     const sessionUser = req.session.user;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_companies").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Company record not found." });
+      if (Number(body.version) !== Number(existing.version)) return res.status(409).json({ message: "This record changed since it was opened. Reload it before saving." });
+      if (existing.entity_type !== entityType) return res.status(400).json({ message: "A company record cannot change between Client and Vendor." });
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data: payload, customFields: body.custom_fields, previousData: existing, previousCustomFields: parent?.custom_fields ?? {}, userRole: sessionUser.role });
+      Object.assign(payload, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data: payload, customFields: permitted.customFields, userRole: sessionUser.role, draft });
+      if (Object.keys(dynamicCheck.errors).length > 0) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const ownerId = typeof payload.owner_id === "string" && payload.owner_id ? payload.owner_id : existing.owner_id;
+      if (payload.tax_id === `••••${String(existing.tax_id ?? "").slice(-4)}`) payload.tax_id = existing.tax_id;
+      const patch = { owner_id: ownerId, version: Number(existing.version) + 1, updated_by: sessionUser.id, is_draft: draft };
+      for (const key of companyFields) {
+        if (key !== "owner_id" && payload[key] !== undefined) patch[key] = sanitizeCompanyField(key, payload[key]);
+      }
+      const { error: uErr } = await client.from("ats_companies").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update company.");
+      await client.from("ats_records").update({
+        name: payload.name?.trim() || "Draft company",
+        detail: mainDetail(payload),
+        status: payload.status || parent?.status || "Active",
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      for (const [section, def] of Object.entries(repeatDefinitions)) {
+        await replaceChildRowsAmplify(def.table, "company_id", req.params.id, repeats[section], (row) => {
+          const out = {};
+          for (const f of def.fields) out[f] = sanitizeCompanyField(f, row[f] ?? (f === "primary_contact" ? false : null));
+          return out;
+        });
+      }
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: sessionUser.id, actorName: sessionUser.name, changes: { is_draft: { from: Boolean(existing.is_draft), to: draft } } });
+      return res.json(await readCompanyAmplify(req.params.id));
+    }
     const saved = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
         "SELECT c.*, r.custom_fields FROM ats_companies c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? LIMIT 1 FOR UPDATE",

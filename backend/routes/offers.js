@@ -4,6 +4,33 @@ import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function readOfferAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: o, error } = await client.from("ats_offers").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load offer.");
+  if (!o) return null;
+  const [parent, onboarding] = await Promise.all([
+    fetchParentRecordAmplify(id),
+    readChildRowsAmplify("ats_offer_onboarding_items", "offer_id", id),
+  ]);
+  return {
+    ...o,
+    id: parent?.id ?? id,
+    module: parent?.module ?? moduleName,
+    name: parent?.name ?? "Offer",
+    detail: parent?.detail ?? "",
+    status: o.status ?? parent?.status ?? "Draft",
+    owner: parent?.owner ?? "",
+    custom_fields: parent?.custom_fields ?? {},
+    updated: parent?.updated_at ?? o.updated_at,
+    version: Number(o.version ?? 1),
+    is_draft: Boolean(o.is_draft),
+    onboarding: onboarding.map(({ offer_id, position, ...rest }) => rest),
+  };
+}
 
 const moduleName = "Interviews & Offers";
 const fields = [
@@ -263,6 +290,15 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
   router.use(requireModuleAccess("Interviews & Offers"));
 
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: subs }, { data: recs }] = await Promise.all([
+        client.from("ats_submissions").select("record_id, stage").eq("is_draft", false).limit(1000),
+        client.from("ats_records").select("id, name").eq("module", "Submissions").order("name", { ascending: true }).limit(1000),
+      ]);
+      const subById = new Map((subs ?? []).filter((s) => !["Rejected", "Withdrawn"].includes(s.stage)).map((s) => [s.record_id, s]));
+      return res.json({ submissions: (recs ?? []).filter((r) => subById.has(r.id)).map((r) => ({ id: r.id, name: r.name, stage: subById.get(r.id).stage })) });
+    }
     const [submissions] = await pool.execute(
       `SELECT s.record_id AS id, r.name, s.stage
        FROM ats_submissions s JOIN ats_records r ON r.id = s.record_id
@@ -274,6 +310,19 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
 
   router.get("/", async (req, res) => {
     const submissionId = typeof req.query.submission_id === "string" ? req.query.submission_id : null;
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      let builder = client.from("ats_offers").select("record_id").limit(500);
+      if (submissionId) builder = builder.eq("submission_id", submissionId);
+      const { data: rows, error } = await builder;
+      throwIfDataError(error, "Failed to load offers.");
+      const offers = [];
+      for (const row of rows ?? []) {
+        const rec = await readOfferAmplify(row.record_id);
+        if (rec) offers.push(rec);
+      }
+      return res.json(offers);
+    }
     const [rows] = await pool.execute(
       `SELECT r.id FROM ats_records r JOIN ats_offers o ON o.record_id = r.id
        WHERE (? IS NULL OR o.submission_id = ?) ORDER BY r.updated_at DESC LIMIT 500`,
@@ -285,7 +334,7 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
   });
 
   router.get("/:id", async (req, res) => {
-    const record = await readOffer(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await readOfferAmplify(req.params.id) : await readOffer(pool, req.params.id);
     if (!record) return res.status(404).json({ message: "Offer not found." });
     return res.json(record);
   });
@@ -294,7 +343,7 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
     const data = isObject(req.body?.data) ? { ...req.body.data } : {};
     const draft = req.body?.draft === true;
     data.status ??= "Draft";
-    const formConfig = await loadFormConfig(pool, "Offers");
+    const formConfig = await loadFormConfigAny(pool, "Offers");
     const permitted = applyFieldPermissions({
       config: formConfig,
       data,
@@ -313,6 +362,27 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const status = draft ? "Draft" : data.status;
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: moduleName, name: "Offer",
+        detail: `${data.engagement_type ?? "Offer"} · ${data.work_location ?? ""}`.trim(),
+        status, owner: user.name, created_by: user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create offer record.");
+      const offerRow = { record_id: id, version: 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) offerRow[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      const { error: oErr } = await client.from("ats_offers").insert(offerRow);
+      throwIfDataError(oErr, "Failed to create offer.");
+      await replaceChildRowsAmplify("ats_offer_onboarding_items", "offer_id", id, data.onboarding ?? [], (row) => ({
+        item: row.item, owner: row.owner || null, due_date: row.due_date || null, status: row.status || "Pending", file: row.file ?? null,
+      }));
+      await logActivityAmplify({ recordId: id, module: moduleName, action: "created", actorId: user.id, actorName: user.name, changes: { status: { from: null, to: status } } });
+      return res.status(201).json(await readOfferAmplify(id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -335,7 +405,36 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
     const errors = validateOffer(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
-    const formConfig = await loadFormConfig(pool, "Offers");
+    const formConfig = await loadFormConfigAny(pool, "Offers");
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_offers").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Offer not found." });
+      if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(existing.version)) {
+        return res.status(409).json({ message: "This offer changed since it was opened. Reload it before saving." });
+      }
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: existing, previousCustomFields: parent?.custom_fields ?? {}, userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const patch = { version: Number(existing.version) + 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) patch[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      const { error: uErr } = await client.from("ats_offers").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update offer.");
+      await replaceChildRowsAmplify("ats_offer_onboarding_items", "offer_id", req.params.id, data.onboarding ?? [], (row) => ({
+        item: row.item, owner: row.owner || null, due_date: row.due_date || null, status: row.status || "Pending", file: row.file ?? null,
+      }));
+      const status = draft ? "Draft" : data.status;
+      await client.from("ats_records").update({
+        detail: `${data.engagement_type ?? "Offer"} · ${data.work_location ?? ""}`.trim(),
+        status,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: user.id, actorName: user.name, changes: { status: { from: existing.status, to: status } } });
+      return res.json(await readOfferAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT o.*, r.custom_fields FROM ats_offers o JOIN ats_records r ON r.id = o.record_id WHERE o.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };
@@ -393,6 +492,43 @@ export function createOffersRouter(pool, requireSession, { onStartPlacement } = 
       return res.status(503).json({ message: "Placement creation is not configured." });
     }
     const user = req.session.user;
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: offer } = await client.from("ats_offers").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!offer) return res.status(404).json({ message: "Offer not found." });
+      if (offer.status !== "Accepted") return res.status(409).json({ message: "Only an accepted offer can start a placement." });
+      if (Number(req.body?.version) !== Number(offer.version)) return res.status(409).json({ message: "This offer changed since it was opened. Reload it before starting a placement." });
+      const { data: existingPlc } = await client.from("ats_placements").select("record_id").eq("offer_id", req.params.id).maybeSingle();
+      if (existingPlc) {
+        const rec = await fetchParentRecordAmplify(existingPlc.record_id);
+        return res.status(201).json({ ...rec, id: existingPlc.record_id });
+      }
+      const { data: sub } = await client.from("ats_submissions").select("candidate_id, requirement_id").eq("record_id", offer.submission_id).maybeSingle();
+      const { data: reqRow } = sub?.requirement_id
+        ? await client.from("ats_requirements").select("client_id").eq("record_id", sub.requirement_id).maybeSingle()
+        : { data: null };
+      const candRec = sub?.candidate_id ? await fetchParentRecordAmplify(sub.candidate_id) : null;
+      const plcId = randomUUID();
+      await client.from("ats_records").insert({
+        id: plcId, module: "Placements", name: candRec?.name ? `Placement · ${candRec.name}` : "Placement",
+        detail: `${offer.engagement_type ?? "C2C"} · ${offer.work_location ?? ""}`.trim(),
+        status: "Active", owner: user.name, created_by: user.id,
+      });
+      await client.from("ats_placements").insert({
+        record_id: plcId, offer_id: req.params.id, submission_id: offer.submission_id,
+        candidate_id: sub?.candidate_id, requirement_id: sub?.requirement_id ?? null,
+        client_id: reqRow?.client_id ?? null,
+        start_date: offer.start_date || new Date().toISOString().slice(0, 10),
+        end_date: offer.end_date || null, engagement_type: offer.engagement_type || "C2C",
+        pay_rate: offer.pay_rate ?? null, salary: offer.salary ?? null, bill_rate: offer.bill_rate ?? 0,
+        work_location: offer.work_location ?? null, work_mode: offer.work_mode ?? null,
+        placement_fee_pct: offer.placement_fee_pct ?? null, guarantee_days: offer.guarantee_days ?? null,
+        status: "Active", version: 1,
+      });
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: user.id, actorName: user.name, changes: { placement: { from: null, to: plcId } } });
+      return res.status(201).json(await fetchParentRecordAmplify(plcId));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT * FROM ats_offers WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };

@@ -252,6 +252,32 @@ export function createRecordsRouter(pool, requireSession) {
     const changes = Object.fromEntries(
       Object.entries(normalizedRecord).map(([key, value]) => [key, { from: null, to: value }]),
     );
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: inserted, error } = await client
+        .from("ats_records")
+        .insert({
+          id, module, name: normalizedRecord.name, detail: normalizedRecord.detail,
+          email: normalizedRecord.email, status: normalizedRecord.status, owner, created_by: req.session.user.id,
+        })
+        .select("id, module, name, detail, email, status, owner, updated_at")
+        .single();
+      if (error) {
+        const err = new Error(error.message || "Failed to create record.");
+        err.code = error.code;
+        throw err;
+      }
+      await client.from("ats_record_activity").insert({
+        id: randomUUID(), record_id: id, module, action: "created",
+        actor_id: req.session.user.id, actor_name: owner, changes,
+      });
+      return res.status(201).json(recordFromRow({
+        id: inserted.id, module: inserted.module, name: inserted.name, detail: inserted.detail,
+        email: inserted.email, status: inserted.status, owner: inserted.owner, updated: inserted.updated_at, entity_type: null,
+      }));
+    }
+
     await withTransaction(pool, async (connection) => {
       await connection.execute(
         "INSERT INTO ats_records (id, module, name, detail, email, status, owner, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -283,6 +309,55 @@ export function createRecordsRouter(pool, requireSession) {
       if (key === "email" && value && !validEmail(value)) {
         return res.status(400).json({ message: "Enter a valid email address." });
       }
+    }
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing, error: findErr } = await client
+        .from("ats_records")
+        .select("id, module, name, detail, email, status")
+        .eq("id", req.params.id)
+        .maybeSingle();
+      if (findErr) {
+        const err = new Error(findErr.message || "Failed to load record.");
+        err.code = findErr.code;
+        throw err;
+      }
+      if (!existing) return res.status(404).json({ message: "Record not found." });
+      if (existing.module === "H1B" && req.session.user.role !== "admin") return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+      if (!moduleAllowed(req, existing.module, "edit")) return res.status(403).json({ message: `Your assigned role does not allow edit access to ${existing.module}.` });
+      if (SPECIALIZED_MODULES.has(existing.module)) return res.status(409).json({ message: "Use the module-specific form to update this record." });
+
+      const values = Object.fromEntries(entries.map(([key, value]) => [
+        key, key === "email" ? value.trim() || null : value.trim(),
+      ]));
+      const changes = {};
+      for (const [key, value] of Object.entries(values)) {
+        const previous = existing[key] ?? null;
+        if (previous !== value) changes[key] = { from: previous, to: value };
+      }
+      if (Object.keys(changes).length > 0) {
+        const patch = Object.fromEntries(Object.keys(changes).map((key) => [key, values[key]]));
+        const { error: updErr } = await client.from("ats_records").update(patch).eq("id", req.params.id);
+        if (updErr) {
+          const err = new Error(updErr.message || "Failed to update record.");
+          err.code = updErr.code;
+          throw err;
+        }
+        await client.from("ats_record_activity").insert({
+          id: randomUUID(), record_id: req.params.id, module: existing.module, action: "updated",
+          actor_id: req.session.user.id, actor_name: req.session.user.name, changes,
+        });
+      }
+      const { data: updated } = await client
+        .from("ats_records")
+        .select("id, module, name, detail, email, status, owner, updated_at")
+        .eq("id", req.params.id)
+        .single();
+      return res.json(recordFromRow({
+        id: updated.id, module: updated.module, name: updated.name, detail: updated.detail,
+        email: updated.email, status: updated.status, owner: updated.owner, updated: updated.updated_at, entity_type: null,
+      }));
     }
 
     const changed = await withTransaction(pool, async (connection) => {
@@ -331,6 +406,77 @@ export function createRecordsRouter(pool, requireSession) {
   });
 
   router.delete("/:id", async (req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing, error: findErr } = await client
+        .from("ats_records")
+        .select("id, module")
+        .eq("id", req.params.id)
+        .maybeSingle();
+      if (findErr) {
+        const err = new Error(findErr.message || "Failed to load record.");
+        err.code = findErr.code;
+        throw err;
+      }
+      if (!existing) return res.status(404).json({ message: "Record not found." });
+      const moduleName = existing.module;
+      if (moduleName === "H1B" && req.session.user.role !== "admin") {
+        return res.status(403).json({ message: "H1B case access is restricted to administrators." });
+      }
+      if (!moduleAllowed(req, moduleName, "delete")) {
+        return res.status(403).json({ message: `Your assigned role does not allow delete access to ${moduleName}.` });
+      }
+
+      const id = req.params.id;
+      const checks = [];
+      if (moduleName === "Candidates") {
+        checks.push(["submissions", client.from("ats_submissions").select("record_id").eq("candidate_id", id).limit(1)]);
+        checks.push(["placements", client.from("ats_placements").select("record_id").eq("candidate_id", id).limit(1)]);
+        checks.push(["bench profiles", client.from("ats_bench_profiles").select("record_id").eq("candidate_id", id).limit(1)]);
+        checks.push(["H1B cases", client.from("ats_h1b_cases").select("record_id").eq("candidate_id", id).limit(1)]);
+        checks.push(["hotlists", client.from("ats_hotlists").select("record_id").contains("candidate_ids", [id]).limit(1)]);
+      } else if (moduleName === "Clients & Vendors") {
+        checks.push(["requirements", client.from("ats_requirements").select("record_id").or(`client_id.eq.${id},end_client_id.eq.${id},vendor_id.eq.${id}`).limit(1)]);
+        checks.push(["placements", client.from("ats_placements").select("record_id").eq("client_id", id).limit(1)]);
+        checks.push(["H1B cases", client.from("ats_h1b_cases").select("record_id").eq("client_id", id).limit(1)]);
+        checks.push(["child companies", client.from("ats_companies").select("record_id").eq("parent_id", id).limit(1)]);
+        checks.push(["candidate vendor links", client.from("ats_candidates").select("record_id").eq("vendor_id", id).limit(1)]);
+      } else if (moduleName === "Requirements") {
+        checks.push(["submissions", client.from("ats_submissions").select("record_id").eq("requirement_id", id).limit(1)]);
+        checks.push(["placements", client.from("ats_placements").select("record_id").eq("requirement_id", id).limit(1)]);
+        checks.push(["H1B cases", client.from("ats_h1b_cases").select("record_id").eq("requirement_id", id).limit(1)]);
+      } else if (moduleName === "Submissions") {
+        checks.push(["interviews", client.from("ats_interviews").select("record_id").eq("submission_id", id).limit(1)]);
+        checks.push(["offers", client.from("ats_offers").select("record_id").eq("submission_id", id).limit(1)]);
+        checks.push(["placements", client.from("ats_placements").select("record_id").eq("submission_id", id).limit(1)]);
+      } else if (moduleName === "Interviews & Offers") {
+        checks.push(["placements", client.from("ats_placements").select("record_id").eq("offer_id", id).limit(1)]);
+      }
+
+      const referencedBy = [];
+      for (const [label, promise] of checks) {
+        const { data: hits } = await promise;
+        if (hits && hits.length > 0) referencedBy.push(label);
+      }
+      if (referencedBy.length > 0) {
+        return res.status(409).json({
+          message: `This record is linked to ${referencedBy.join(", ")}. Remove or reassign those records before deleting it.`,
+        });
+      }
+
+      const { error: delErr } = await client.from("ats_records").delete().eq("id", id);
+      if (delErr) {
+        if (delErr.code === "23503") {
+          return res.status(409).json({ message: "This record is linked to linked records. Remove or reassign those records before deleting it." });
+        }
+        const err = new Error(delErr.message || "Failed to delete record.");
+        err.code = delErr.code;
+        throw err;
+      }
+      await client.from("ats_record_activity").delete().eq("record_id", id);
+      return res.status(204).end();
+    }
+
     const result = await withTransaction(pool, async (connection) => {
       const [existing] = await connection.execute("SELECT module FROM ats_records WHERE id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (existing.length === 0) return { missing: true };

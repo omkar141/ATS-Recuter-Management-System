@@ -2,6 +2,25 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, logActivityAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function readPlacementAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: p, error } = await client.from("ats_placements").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load placement.");
+  if (!p) return null;
+  const parent = await fetchParentRecordAmplify(id);
+  return placementFromRow({
+    ...p,
+    id: parent?.id ?? id,
+    name: parent?.name ?? "",
+    detail: parent?.detail ?? "",
+    status: parent?.status ?? p.status ?? "Active",
+    owner: parent?.owner ?? "",
+    updated: parent?.updated_at ?? p.updated_at,
+  });
+}
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 
 function placementFromRow(row) {
@@ -67,6 +86,22 @@ export function createPlacementsRouter(pool, requireSession) {
   router.use(requireModuleAccess("Placements"));
 
   router.get("/", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: placements, error: pErr }, { data: recs, error: rErr }] = await Promise.all([
+        client.from("ats_placements").select("*").order("start_date", { ascending: false }).limit(500),
+        client.from("ats_records").select("id, name, detail, status, owner, updated_at").eq("module", "Placements").limit(500),
+      ]);
+      throwIfDataError(pErr || rErr, "Failed to load placements.");
+      const byId = new Map((recs ?? []).map((r) => [r.id, r]));
+      return res.json((placements ?? []).map((p) => {
+        const parent = byId.get(p.record_id);
+        return placementFromRow({
+          ...p, id: p.record_id, name: parent?.name ?? "", detail: parent?.detail ?? "",
+          status: parent?.status ?? p.status, owner: parent?.owner ?? "", updated: parent?.updated_at ?? p.updated_at,
+        });
+      }));
+    }
     const [rows] = await pool.execute(
       `SELECT r.id, r.name, r.detail, r.status, r.owner, r.updated_at AS updated,
        p.offer_id, p.submission_id, p.candidate_id, p.requirement_id, p.client_id,
@@ -78,6 +113,10 @@ export function createPlacementsRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const rec = await readPlacementAmplify(req.params.id);
+      return rec ? res.json(rec) : res.status(404).json({ message: "Placement not found." });
+    }
     const [rows] = await pool.execute(
       `SELECT r.id, r.name, r.detail, r.status, r.owner, r.updated_at AS updated,
        p.offer_id, p.submission_id, p.candidate_id, p.requirement_id, p.client_id,
@@ -93,6 +132,23 @@ export function createPlacementsRouter(pool, requireSession) {
   router.patch("/:id", async (req, res) => {
     const statusValues = ["Active", "Completed", "Terminated", "On Hold"];
     if (!statusValues.includes(req.body?.status)) return res.status(400).json({ message: "Choose a valid placement status." });
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_placements").select("status, version").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Placement not found." });
+      if (Number(req.body?.version) !== Number(existing.version)) return res.status(409).json({ message: "This placement changed since it was opened. Reload it before saving." });
+      const { error: uErr } = await client.from("ats_placements").update({
+        status: req.body.status, version: Number(existing.version) + 1,
+      }).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update placement.");
+      await client.from("ats_records").update({ status: req.body.status }).eq("id", req.params.id);
+      await logActivityAmplify({
+        recordId: req.params.id, module: "Placements", action: "updated",
+        actorId: req.session.user.id, actorName: req.session.user.name,
+        changes: { status: { from: existing.status, to: req.body.status } },
+      });
+      return res.json(await readPlacementAmplify(req.params.id));
+    }
     const changed = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT status, version FROM ats_placements WHERE record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };

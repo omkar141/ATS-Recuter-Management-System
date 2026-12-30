@@ -3,6 +3,33 @@ import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, listWorkspaceUsersAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function readRequirementAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: reqRow, error } = await client.from("ats_requirements").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load requirement.");
+  if (!reqRow) return null;
+  const [parent, recruiters] = await Promise.all([
+    fetchParentRecordAmplify(id),
+    readChildRowsAmplify("ats_requirement_recruiters", "requirement_id", id),
+  ]);
+  return {
+    ...reqRow,
+    id: parent?.id ?? id,
+    module: parent?.module ?? moduleName,
+    name: parent?.name ?? reqRow.title ?? "",
+    detail: parent?.detail ?? "",
+    status: reqRow.status ?? parent?.status ?? "Draft",
+    owner: parent?.owner ?? "",
+    updated: parent?.updated_at ?? reqRow.updated_at,
+    custom_fields: parent?.custom_fields ?? {},
+    version: Number(reqRow.version ?? 1),
+    is_draft: Boolean(reqRow.is_draft),
+    recruiters: recruiters.map(({ requirement_id, position, ...rest }) => ({ ...rest, credit_pct: Number(rest.credit_pct) })),
+  };
+}
 
 const moduleName = "Requirements";
 const fields = [
@@ -284,6 +311,17 @@ export function createRequirementsRouter(pool, requireSession) {
   router.use(requireModuleAccess("Requirements"));
 
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: comps }, { data: recs }, users] = await Promise.all([
+        client.from("ats_companies").select("record_id, dba, entity_type").eq("is_draft", false).limit(1000),
+        client.from("ats_records").select("id, name").eq("module", "Clients & Vendors").order("name", { ascending: true }).limit(1000),
+        listWorkspaceUsersAmplify(),
+      ]);
+      const byId = new Map((comps ?? []).map((c) => [c.record_id, c]));
+      const companies = (recs ?? []).filter((r) => byId.has(r.id)).map((r) => ({ id: r.id, name: r.name, dba: byId.get(r.id).dba, entity_type: byId.get(r.id).entity_type }));
+      return res.json({ companies, users });
+    }
     const [companies] = await pool.execute(
       `SELECT c.record_id AS id, r.name, c.dba, c.entity_type
        FROM ats_companies c JOIN ats_records r ON r.id = c.record_id
@@ -294,7 +332,7 @@ export function createRequirementsRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
-    const requirement = await readRequirement(pool, req.params.id);
+    const requirement = isAmplifyDataApiEnabled() ? await readRequirementAmplify(req.params.id) : await readRequirement(pool, req.params.id);
     if (!requirement) return res.status(404).json({ message: "Requirement not found." });
     return res.json(requirement);
   });
@@ -303,7 +341,7 @@ export function createRequirementsRouter(pool, requireSession) {
     const body = req.body ?? {};
     const data = isObject(body.data) ? { ...body.data } : {};
     const draft = body.draft === true;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
     const permitted = applyFieldPermissions({
       config: formConfig,
       data,
@@ -325,6 +363,36 @@ export function createRequirementsRouter(pool, requireSession) {
     const sessionUser = req.session.user;
     const id = randomUUID();
     const values = requirementFields(data, sessionUser.id, draft);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const clientRec = data.client_id
+        ? await client.from("ats_records").select("name").eq("id", data.client_id).maybeSingle()
+        : { data: null };
+      const title = data.title?.trim() || "Draft requirement";
+      const detail = summary({ ...data, openings: data.openings ?? 1 }, clientRec.data?.name);
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: moduleName, name: title, detail, status: draft ? "Draft" : data.status || "Active",
+        owner: sessionUser.name, created_by: sessionUser.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create requirement record.");
+      const reqRow = { record_id: id, version: 1, is_draft: draft, updated_by: sessionUser.id };
+      for (const [k, v] of values) {
+        if (jsonFields?.has?.(k) && typeof v === "string") {
+          try { reqRow[k] = JSON.parse(v); } catch { reqRow[k] = v; }
+        } else {
+          reqRow[k] = v;
+        }
+      }
+      const { error: qErr } = await client.from("ats_requirements").insert(reqRow);
+      throwIfDataError(qErr, "Failed to create requirement.");
+      await replaceChildRowsAmplify("ats_requirement_recruiters", "requirement_id", id, recruiters, (row) => ({
+        user_id: row.user_id, role: row.role, credit_pct: row.credit_pct,
+      }));
+      await logActivityAmplify({ recordId: id, module: moduleName, action: "created", actorId: sessionUser.id, actorName: sessionUser.name, changes: { status: { from: null, to: draft ? "Draft" : data.status || "Active" } } });
+      return res.status(201).json(await readRequirementAmplify(id));
+    }
     const saved = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateReferences(connection, data, recruiters, null, !draft);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -365,7 +433,44 @@ export function createRequirementsRouter(pool, requireSession) {
     const { errors, recruiters } = validateRequirement(data, body.recruiters ?? [], draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const sessionUser = req.session.user;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_requirements").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Requirement not found." });
+      if (Number(body.version) !== Number(existing.version)) return res.status(409).json({ message: "This requirement changed since it was opened. Reload it before saving." });
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: body.custom_fields, previousData: existing, previousCustomFields: parent?.custom_fields ?? {}, userRole: sessionUser.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: sessionUser.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const values = requirementFields(data, sessionUser.id, draft);
+      const patch = { version: Number(existing.version) + 1, is_draft: draft, updated_by: sessionUser.id };
+      for (const [k, v] of values) {
+        if (jsonFields?.has?.(k) && typeof v === "string") {
+          try { patch[k] = JSON.parse(v); } catch { patch[k] = v; }
+        } else {
+          patch[k] = v;
+        }
+      }
+      const { error: uErr } = await client.from("ats_requirements").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update requirement.");
+      const clientRec = data.client_id
+        ? await client.from("ats_records").select("name").eq("id", data.client_id).maybeSingle()
+        : { data: null };
+      await client.from("ats_records").update({
+        name: data.title?.trim() || "Draft requirement",
+        detail: summary({ ...data, openings: data.openings ?? 1 }, clientRec.data?.name),
+        status: draft ? "Draft" : data.status || "Active",
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await replaceChildRowsAmplify("ats_requirement_recruiters", "requirement_id", req.params.id, recruiters, (row) => ({
+        user_id: row.user_id, role: row.role, credit_pct: row.credit_pct,
+      }));
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: sessionUser.id, actorName: sessionUser.name, changes: { status: { from: existing.status, to: draft ? "Draft" : data.status || "Active" } } });
+      return res.json(await readRequirementAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
         "SELECT q.*, r.custom_fields FROM ats_requirements q JOIN ats_records r ON r.id = q.record_id WHERE q.record_id = ? LIMIT 1 FOR UPDATE",

@@ -3,6 +3,32 @@ import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, loadFormConfigAny, logActivityAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function readSubmissionAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: s, error } = await client.from("ats_submissions").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load submission.");
+  if (!s) return null;
+  const [parent, candRec, reqRec] = await Promise.all([
+    fetchParentRecordAmplify(id),
+    s.candidate_id ? client.from("ats_records").select("name").eq("id", s.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
+    s.requirement_id ? client.from("ats_records").select("name").eq("id", s.requirement_id).maybeSingle() : Promise.resolve({ data: null }),
+  ]);
+  return toRecord({
+    ...s,
+    id: parent?.id ?? id,
+    name: parent?.name ?? "",
+    detail: parent?.detail ?? "",
+    status: parent?.status ?? s.stage ?? "Draft",
+    owner: parent?.owner ?? "",
+    custom_fields: parent?.custom_fields ?? {},
+    updated: parent?.updated_at ?? s.updated_at,
+    candidate_name: candRec?.data?.name ?? null,
+    requirement_name: reqRec?.data?.name ?? null,
+  });
+}
 
 const jsonFields = new Set(["interview_slots", "resume_file", "skill_matrix", "attachments", "rtr_file"]);
 const textLimits = {
@@ -169,6 +195,23 @@ export function createSubmissionsRouter(pool, requireSession) {
   router.use(requireModuleAccess("Submissions"));
 
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: cands }, { data: reqs }, { data: recs }, { data: contacts }] = await Promise.all([
+        client.from("ats_candidates").select("record_id, work_auth, city, state, relocation, total_exp, availability, resume_file").eq("is_draft", false).limit(1000),
+        client.from("ats_requirements").select("record_id, client_id").eq("is_draft", false).limit(1000),
+        client.from("ats_records").select("id, name, module").in("module", ["Candidates", "Requirements"]).order("name", { ascending: true }).limit(2000),
+        client.from("ats_company_contacts").select("id, company_id, name, email").order("name", { ascending: true }).limit(2000),
+      ]);
+      const nameById = new Map((recs ?? []).map((r) => [r.id, r.name]));
+      const candidates = (cands ?? []).map((c) => ({
+        id: c.record_id, name: nameById.get(c.record_id) ?? "",
+        work_auth: c.work_auth, city: c.city, state: c.state, relocation: c.relocation,
+        total_exp: c.total_exp, availability: c.availability, resume_file: c.resume_file,
+      }));
+      const requirements = (reqs ?? []).map((q) => ({ id: q.record_id, name: nameById.get(q.record_id) ?? "", client_id: q.client_id }));
+      return res.json({ candidates, requirements, contacts: contacts ?? [] });
+    }
     const [candidates] = await pool.execute(
       `SELECT c.record_id AS id, r.name, c.work_auth, c.city, c.state, c.relocation, c.total_exp, c.availability, c.resume_file
        FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id
@@ -187,6 +230,10 @@ export function createSubmissionsRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const record = await readSubmissionAmplify(req.params.id);
+      return record ? res.json(record) : res.status(404).json({ message: "Submission not found." });
+    }
     const [rows] = await pool.execute(
       `SELECT r.id, r.name, r.detail, r.status, r.owner, r.custom_fields, r.updated_at AS updated, s.*,
        candidate.name AS candidate_name, requirement.name AS requirement_name
@@ -210,7 +257,7 @@ export function createSubmissionsRouter(pool, requireSession) {
     }
     data.approved_by = data.stage === "Approved" ? req.session.user.id : null;
     if (data.stage === "Submitted") data.submitted_at = new Date().toISOString();
-    const formConfig = await loadFormConfig(pool, "Submissions");
+    const formConfig = await loadFormConfigAny(pool, "Submissions");
     const permitted = applyFieldPermissions({
       config: formConfig,
       data,
@@ -229,6 +276,33 @@ export function createSubmissionsRouter(pool, requireSession) {
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
     const id = randomUUID();
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [candRec, reqRec] = await Promise.all([
+        data.candidate_id ? client.from("ats_records").select("name").eq("id", data.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
+        data.requirement_id ? client.from("ats_records").select("name").eq("id", data.requirement_id).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
+      const status = draft ? "Draft" : data.stage;
+      const name = (candRec.data || reqRec.data)
+        ? `${candRec.data?.name ?? "Draft candidate"} — ${reqRec.data?.name ?? "Draft requirement"}`
+        : "Draft submission";
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: "Submissions", name, detail: `${data.engagement_type ?? ""} · ${data.location ?? ""}`.trim(),
+        status, owner: user.name, created_by: user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create submission record.");
+      const subRow = { record_id: id, version: 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) {
+        if (dateFields.has(key)) subRow[key] = data[key] ? new Date(data[key]).toISOString() : null;
+        else subRow[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      }
+      const { error: sErr } = await client.from("ats_submissions").insert(subRow);
+      throwIfDataError(sErr, "Failed to create submission.");
+      await logActivityAmplify({ recordId: id, module: "Submissions", action: "created", actorId: user.id, actorName: user.name, changes: { stage: { from: null, to: status } } });
+      return res.status(201).json(await readSubmissionAmplify(id));
+    }
     const created = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -284,7 +358,39 @@ export function createSubmissionsRouter(pool, requireSession) {
     const errors = validateSubmission(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
-    const formConfig = await loadFormConfig(pool, "Submissions");
+    const formConfig = await loadFormConfigAny(pool, "Submissions");
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_submissions").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Submission not found." });
+      if (Number(req.body?.version) !== Number(existing.version)) return res.status(409).json({ message: "This submission changed since it was opened. Reload it before saving." });
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: existing, previousCustomFields: parent?.custom_fields ?? {}, userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const patch = { version: Number(existing.version) + 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) {
+        if (dateFields.has(key)) patch[key] = data[key] ? new Date(data[key]).toISOString() : null;
+        else patch[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      }
+      const { error: uErr } = await client.from("ats_submissions").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update submission.");
+      const [candRec, reqRec] = await Promise.all([
+        data.candidate_id ? client.from("ats_records").select("name").eq("id", data.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
+        data.requirement_id ? client.from("ats_records").select("name").eq("id", data.requirement_id).maybeSingle() : Promise.resolve({ data: null }),
+      ]);
+      const status = draft ? "Draft" : data.stage;
+      await client.from("ats_records").update({
+        name: (candRec.data || reqRec.data) ? `${candRec.data?.name ?? "Draft candidate"} — ${reqRec.data?.name ?? "Draft requirement"}` : "Draft submission",
+        detail: `${data.engagement_type ?? ""} · ${data.location ?? ""}`.trim(),
+        status,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await logActivityAmplify({ recordId: req.params.id, module: "Submissions", action: "updated", actorId: user.id, actorName: user.name, changes: { stage: { from: existing.stage, to: status } } });
+      return res.json(await readSubmissionAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT s.*, r.custom_fields FROM ats_submissions s JOIN ats_records r ON r.id = s.record_id WHERE s.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };

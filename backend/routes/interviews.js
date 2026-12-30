@@ -4,6 +4,37 @@ import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { isoDate, isoDateTime } from "../lib/date-values.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, listWorkspaceUsersAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+async function readInterviewAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: i, error } = await client.from("ats_interviews").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load interview.");
+  if (!i) return null;
+  const [parent, panel, feedbackRows] = await Promise.all([
+    fetchParentRecordAmplify(id),
+    readChildRowsAmplify("ats_interview_panel", "interview_id", id),
+    client.from("ats_interview_feedback").select("*").eq("interview_id", id).maybeSingle(),
+  ]);
+  const fb = feedbackRows?.data ?? null;
+  return {
+    ...i,
+    id: parent?.id ?? id,
+    module: parent?.module ?? moduleName,
+    name: parent?.name ?? "",
+    detail: parent?.detail ?? "",
+    status: i.status ?? parent?.status ?? "Scheduled",
+    owner: parent?.owner ?? "",
+    custom_fields: parent?.custom_fields ?? {},
+    updated: parent?.updated_at ?? i.updated_at,
+    version: Number(i.version ?? 1),
+    is_draft: Boolean(i.is_draft),
+    send_invite: Boolean(i.send_invite),
+    panel: panel.map(({ interview_id, position, ...rest }) => rest),
+    feedback: fb ? { tech_score: fb.tech_score, comm_score: fb.comm_score, fit_score: fb.fit_score, comments: fb.comments, result: fb.result, next_step: fb.next_step } : null,
+  };
+}
 
 const moduleName = "Interviews & Offers";
 const fields = [
@@ -254,6 +285,17 @@ export function createInterviewsRouter(pool, requireSession) {
   router.use(requireModuleAccess("Interviews & Offers"));
 
   router.get("/lookups", async (_req, res) => {
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const [{ data: subs }, { data: recs }, users] = await Promise.all([
+        client.from("ats_submissions").select("record_id, stage").eq("is_draft", false).limit(1000),
+        client.from("ats_records").select("id, name").eq("module", "Submissions").order("name", { ascending: true }).limit(1000),
+        listWorkspaceUsersAmplify(),
+      ]);
+      const subById = new Map((subs ?? []).filter((s) => !["Rejected", "Withdrawn"].includes(s.stage)).map((s) => [s.record_id, s]));
+      const submissions = (recs ?? []).filter((r) => subById.has(r.id)).map((r) => ({ id: r.id, name: r.name, stage: subById.get(r.id).stage }));
+      return res.json({ submissions, users });
+    }
     const [submissions] = await pool.execute(
       `SELECT s.record_id AS id, r.name, s.stage
        FROM ats_submissions s JOIN ats_records r ON r.id = s.record_id
@@ -266,6 +308,19 @@ export function createInterviewsRouter(pool, requireSession) {
 
   router.get("/", async (req, res) => {
     const submissionId = typeof req.query.submission_id === "string" ? req.query.submission_id : null;
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      let builder = client.from("ats_interviews").select("record_id").limit(500);
+      if (submissionId) builder = builder.eq("submission_id", submissionId);
+      const { data: rows, error } = await builder;
+      throwIfDataError(error, "Failed to load interviews.");
+      const interviews = [];
+      for (const row of rows ?? []) {
+        const rec = await readInterviewAmplify(row.record_id);
+        if (rec) interviews.push(rec);
+      }
+      return res.json(interviews);
+    }
     const [rows] = await pool.execute(
       `SELECT r.id FROM ats_records r JOIN ats_interviews i ON i.record_id = r.id
        WHERE (? IS NULL OR i.submission_id = ?) ORDER BY r.updated_at DESC LIMIT 500`,
@@ -277,7 +332,7 @@ export function createInterviewsRouter(pool, requireSession) {
   });
 
   router.get("/:id", async (req, res) => {
-    const record = await readInterview(pool, req.params.id);
+    const record = isAmplifyDataApiEnabled() ? await readInterviewAmplify(req.params.id) : await readInterview(pool, req.params.id);
     if (!record) return res.status(404).json({ message: "Interview not found." });
     return res.json(record);
   });
@@ -287,7 +342,7 @@ export function createInterviewsRouter(pool, requireSession) {
     const draft = req.body?.draft === true;
     data.status ??= "Scheduled";
     data.send_invite ??= false;
-    const formConfig = await loadFormConfig(pool, "Interviews");
+    const formConfig = await loadFormConfigAny(pool, "Interviews");
     const permitted = applyFieldPermissions({
       config: formConfig,
       data,
@@ -306,6 +361,38 @@ export function createInterviewsRouter(pool, requireSession) {
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const id = randomUUID();
     const user = req.session.user;
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const subRec = data.submission_id
+        ? await client.from("ats_records").select("name").eq("id", data.submission_id).maybeSingle()
+        : { data: null };
+      const title = subRec.data?.name ? `Interview · ${subRec.data.name}` : "Draft interview";
+      const status = draft ? "Draft" : data.status;
+      const { error: rErr } = await client.from("ats_records").insert({
+        id, module: moduleName, name: title, detail: `${data.type ?? "Interview"} · Round ${data.round_no ?? 1}`,
+        status, owner: user.name, created_by: user.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create interview record.");
+      const intRow = { record_id: id, version: 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) intRow[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      const { error: iErr } = await client.from("ats_interviews").insert(intRow);
+      throwIfDataError(iErr, "Failed to create interview.");
+      await replaceChildRowsAmplify("ats_interview_panel", "interview_id", id, data.panel ?? [], (row) => ({
+        name: row.name, email: row.email || null, title: row.title || null,
+      }));
+      if (data.feedback && isObject(data.feedback)) {
+        await client.from("ats_interview_feedback").upsert({
+          id: randomUUID(), interview_id: id,
+          tech_score: data.feedback.tech_score ?? null, comm_score: data.feedback.comm_score ?? null,
+          fit_score: data.feedback.fit_score ?? null, comments: data.feedback.comments ?? null,
+          result: data.feedback.result ?? null, next_step: data.feedback.next_step ?? null,
+        }, { onConflict: "interview_id" });
+      }
+      await logActivityAmplify({ recordId: id, module: moduleName, action: "created", actorId: user.id, actorName: user.name, changes: { status: { from: null, to: status } } });
+      return res.status(201).json(await readInterviewAmplify(id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateReferences(connection, data);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -329,7 +416,44 @@ export function createInterviewsRouter(pool, requireSession) {
     const errors = validateInterview(data, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const user = req.session.user;
-    const formConfig = await loadFormConfig(pool, "Interviews");
+    const formConfig = await loadFormConfigAny(pool, "Interviews");
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_interviews").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Interview not found." });
+      if (!Number.isInteger(req.body?.version) || Number(req.body.version) !== Number(existing.version)) {
+        return res.status(409).json({ message: "This interview changed since it was opened. Reload it before saving." });
+      }
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: req.body?.custom_fields, previousData: existing, previousCustomFields: parent?.custom_fields ?? {}, userRole: user.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: user.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const patch = { version: Number(existing.version) + 1, is_draft: draft, updated_by: user.id };
+      for (const key of fields) patch[key] = data[key] === undefined || data[key] === "" ? null : data[key];
+      const { error: uErr } = await client.from("ats_interviews").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update interview.");
+      const status = draft ? "Draft" : data.status;
+      await client.from("ats_records").update({
+        status,
+        detail: `${data.type ?? "Interview"} · Round ${data.round_no ?? 1}`,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      await replaceChildRowsAmplify("ats_interview_panel", "interview_id", req.params.id, data.panel ?? [], (row) => ({
+        name: row.name, email: row.email || null, title: row.title || null,
+      }));
+      if (data.feedback && isObject(data.feedback)) {
+        await client.from("ats_interview_feedback").upsert({
+          id: randomUUID(), interview_id: req.params.id,
+          tech_score: data.feedback.tech_score ?? null, comm_score: data.feedback.comm_score ?? null,
+          fit_score: data.feedback.fit_score ?? null, comments: data.feedback.comments ?? null,
+          result: data.feedback.result ?? null, next_step: data.feedback.next_step ?? null,
+        }, { onConflict: "interview_id" });
+      }
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: user.id, actorName: user.name, changes: { status: { from: existing.status, to: status } } });
+      return res.json(await readInterviewAmplify(req.params.id));
+    }
     const result = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute("SELECT i.*, r.custom_fields FROM ats_interviews i JOIN ats_records r ON r.id = i.record_id WHERE i.record_id = ? LIMIT 1 FOR UPDATE", [req.params.id]);
       if (!rows.length) return { missing: true };

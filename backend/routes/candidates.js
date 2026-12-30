@@ -3,6 +3,49 @@ import express from "express";
 import { insertRecordActivity, withTransaction } from "../db/transactions.js";
 import { requireModuleAccess } from "../middleware/require-auth.js";
 import { applyFieldPermissions, loadFormConfig, parseCustomFields, persistCustomFields, validateValuesAgainstFormConfig } from "../lib/form-rules.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify-data.js";
+import { fetchParentRecordAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
+
+function sanitizeCandidateField(key, value) {
+  if (dateFields.has(key) && value === "") return null;
+  if (value === undefined) return undefined;
+  return value;
+}
+
+async function readCandidateAmplify(id) {
+  const client = getAmplifyServiceClient();
+  const { data: candidate, error } = await client.from("ats_candidates").select("*").eq("record_id", id).maybeSingle();
+  throwIfDataError(error, "Failed to load candidate.");
+  if (!candidate) return null;
+  const parent = await fetchParentRecordAmplify(id);
+  const [education, work_history, references, documents] = await Promise.all([
+    readChildRowsAmplify("ats_candidate_education", "candidate_id", id),
+    readChildRowsAmplify("ats_candidate_work_history", "candidate_id", id),
+    readChildRowsAmplify("ats_candidate_references", "candidate_id", id),
+    readChildRowsAmplify("ats_candidate_documents", "candidate_id", id),
+  ]);
+  return {
+    ...candidate,
+    id: parent?.id ?? id,
+    module: parent?.module ?? moduleName,
+    name: parent?.name ?? "",
+    detail: parent?.detail ?? "",
+    email: parent?.email ?? null,
+    status: parent?.status ?? "Draft",
+    owner: parent?.owner ?? "",
+    updated: parent?.updated_at ?? candidate.updated_at,
+    custom_fields: parent?.custom_fields ?? {},
+    version: Number(candidate.version ?? 1),
+    is_draft: Boolean(candidate.is_draft),
+    do_not_contact: Boolean(candidate.do_not_contact),
+    repeats: {
+      education: education.map(({ candidate_id, position, ...rest }) => rest),
+      work_history: work_history.map(({ candidate_id, position, ...rest }) => rest),
+      references: references.map(({ candidate_id, position, ...rest }) => rest),
+      documents: documents.map(({ candidate_id, position, ...rest }) => rest),
+    },
+  };
+}
 
 const moduleName = "Candidates";
 const candidateFields = [
@@ -333,7 +376,7 @@ export function createCandidatesRouter(pool, requireSession) {
   router.use(requireModuleAccess("Candidates"));
 
   router.get("/:id", async (req, res) => {
-    const candidate = await readCandidate(pool, req.params.id);
+    const candidate = isAmplifyDataApiEnabled() ? await readCandidateAmplify(req.params.id) : await readCandidate(pool, req.params.id);
     if (!candidate) return res.status(404).json({ message: "Candidate record not found." });
     return res.json(candidate);
   });
@@ -342,7 +385,7 @@ export function createCandidatesRouter(pool, requireSession) {
     const body = req.body ?? {};
     const data = isObject(body.data) ? { ...body.data } : {};
     const draft = body.draft === true;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
     const permitted = applyFieldPermissions({
       config: formConfig,
       data,
@@ -366,6 +409,34 @@ export function createCandidatesRouter(pool, requireSession) {
     data.owner_id = typeof data.owner_id === "string" && data.owner_id ? data.owner_id : sessionUser.id;
     const candidateName = normalizeCandidateName(data) || "Draft candidate";
     const status = data.availability || "Draft";
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { error: rErr } = await client.from("ats_records").insert({
+        id: candidateId, module: moduleName, name: candidateName, detail: candidateDetail(data),
+        email: data.email || null, status, owner: sessionUser.name, created_by: sessionUser.id,
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      });
+      throwIfDataError(rErr, "Failed to create candidate record.");
+      const candRow = {
+        record_id: candidateId, version: 1, is_draft: draft, updated_by: sessionUser.id,
+        consent_date: data.consent_given ? new Date().toISOString() : null,
+      };
+      for (const key of candidateFields) {
+        if (data[key] !== undefined) candRow[key] = sanitizeCandidateField(key, data[key]);
+      }
+      const { error: cErr } = await client.from("ats_candidates").insert(candRow);
+      throwIfDataError(cErr, "Failed to create candidate details.");
+      for (const [section, def] of Object.entries(repeatDefinitions)) {
+        await replaceChildRowsAmplify(def.table, "candidate_id", candidateId, repeats[section], (row) => {
+          const out = {};
+          for (const f of def.fields) out[f] = sanitizeCandidateField(f, row[f] ?? null);
+          return out;
+        });
+      }
+      await logActivityAmplify({ recordId: candidateId, module: moduleName, action: "created", actorId: sessionUser.id, actorName: sessionUser.name, changes: { is_draft: { from: null, to: draft } } });
+      return res.status(201).json(await readCandidateAmplify(candidateId));
+    }
     const saved = await withTransaction(pool, async (connection) => {
       const referenceErrors = await validateLookups(connection, data, repeats, null, true);
       if (Object.keys(referenceErrors).length) return { referenceErrors };
@@ -402,7 +473,47 @@ export function createCandidatesRouter(pool, requireSession) {
     const { errors, repeats } = validateCandidate(data, body.repeats, draft);
     if (Object.keys(errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: errors });
     const sessionUser = req.session.user;
-    const formConfig = await loadFormConfig(pool, moduleName);
+    const formConfig = await loadFormConfigAny(pool, moduleName);
+
+    if (isAmplifyDataApiEnabled()) {
+      const client = getAmplifyServiceClient();
+      const { data: existing } = await client.from("ats_candidates").select("*").eq("record_id", req.params.id).maybeSingle();
+      if (!existing) return res.status(404).json({ message: "Candidate record not found." });
+      if (Number(body.version) !== Number(existing.version)) return res.status(409).json({ message: "This record changed since it was opened. Reload it before saving." });
+      const parent = await fetchParentRecordAmplify(req.params.id);
+      const permitted = applyFieldPermissions({ config: formConfig, data, customFields: body.custom_fields, previousData: { ...existing, email: parent?.email }, previousCustomFields: parent?.custom_fields ?? {}, userRole: sessionUser.role });
+      Object.assign(data, permitted.data);
+      const dynamicCheck = validateValuesAgainstFormConfig({ config: formConfig, data, customFields: permitted.customFields, userRole: sessionUser.role, draft });
+      if (Object.keys(dynamicCheck.errors).length) return res.status(400).json({ message: "Review the highlighted fields.", fieldErrors: dynamicCheck.errors });
+      const patch = {
+        owner_id: data.owner_id || existing.owner_id,
+        version: Number(existing.version) + 1,
+        is_draft: draft,
+        updated_by: sessionUser.id,
+        consent_date: data.consent_given && !existing.consent_date ? new Date().toISOString() : existing.consent_date,
+      };
+      for (const key of candidateFields) {
+        if (key !== "owner_id" && data[key] !== undefined) patch[key] = sanitizeCandidateField(key, data[key]);
+      }
+      const { error: uErr } = await client.from("ats_candidates").update(patch).eq("record_id", req.params.id);
+      throwIfDataError(uErr, "Failed to update candidate.");
+      await client.from("ats_records").update({
+        name: normalizeCandidateName(data) || "Draft candidate",
+        detail: candidateDetail(data),
+        email: data.email || null,
+        status: data.availability || "Draft",
+        custom_fields: Object.keys(dynamicCheck.customFields ?? {}).length ? dynamicCheck.customFields : null,
+      }).eq("id", req.params.id);
+      for (const [section, def] of Object.entries(repeatDefinitions)) {
+        await replaceChildRowsAmplify(def.table, "candidate_id", req.params.id, repeats[section], (row) => {
+          const out = {};
+          for (const f of def.fields) out[f] = sanitizeCandidateField(f, row[f] ?? null);
+          return out;
+        });
+      }
+      await logActivityAmplify({ recordId: req.params.id, module: moduleName, action: "updated", actorId: sessionUser.id, actorName: sessionUser.name, changes: { is_draft: { from: Boolean(existing.is_draft), to: draft } } });
+      return res.json(await readCandidateAmplify(req.params.id));
+    }
     const saved = await withTransaction(pool, async (connection) => {
       const [rows] = await connection.execute(
         "SELECT c.*, r.email, r.custom_fields FROM ats_candidates c JOIN ats_records r ON r.id = c.record_id WHERE c.record_id = ? LIMIT 1 FOR UPDATE",
@@ -457,7 +568,7 @@ export function createCandidatesRouter(pool, requireSession) {
       const ownerId = data.owner_id || existing.owner_id;
       const assignments = [...columns.map((key) => `\`${key}\` = ?`), "owner_id = ?", "version = version + 1", "is_draft = ?", "updated_by = ?"];
       await connection.execute(
-        `UPDATE ats_candidates SET ${assignments.join(", ")}, consent_date = IF(? = TRUE AND consent_date IS NULL, CURRENT_TIMESTAMP(3), consent_date) WHERE record_id = ?`,
+        `UPDATE ats_candidates SET ${assignments.join(", ")}, consent_date = CASE WHEN ? = TRUE AND consent_date IS NULL THEN CURRENT_TIMESTAMP(3) ELSE consent_date END WHERE record_id = ?`,
         [...columns.map((key) => databaseValue(key, data[key])), ownerId, draft, sessionUser.id, Boolean(data.consent_given), req.params.id],
       );
       await connection.execute(
