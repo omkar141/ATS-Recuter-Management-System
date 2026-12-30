@@ -91,3 +91,4 @@ export function applyBrandingCssVars(branding: WorkspaceBranding): void {
   root.style.setProperty("--indigo-dark", dark);
   root.style.setProperty("--indigo-soft", soft);
 }
+
