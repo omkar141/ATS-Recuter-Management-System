@@ -9,6 +9,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   ListTodo,
+  Mail,
   Send,
   Settings2,
   ShieldCheck,
@@ -32,6 +33,7 @@ export type SectionId =
   | "Reports"
   | "Form Builder"
   | "Roles & Users"
+  | "Email Templates"
   | "Admin";
 
 export type FormFieldType =
@@ -685,6 +687,15 @@ export const sections: SectionConfig[] = [
     description: "Create workspace users, define custom roles, and manage module permissions.",
     action: "",
     columns: ["User", "Role", "Email", "Status"],
+    rows: [],
+  },
+  {
+    id: "Email Templates",
+    group: "Operations",
+    icon: Mail,
+    description: "Design reusable email templates for each module with merge tags.",
+    action: "",
+    columns: ["Template", "Subject", "Module", "Updated"],
     rows: [],
   },
   {

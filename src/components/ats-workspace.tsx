@@ -22,6 +22,7 @@ import { InterviewOfferRecordDrawer } from "@/components/ats/interview-offer-rec
 import { PlacementRecordDrawer } from "@/components/ats/placement-record-drawer";
 import { BenchHotlistFormDialog } from "@/components/ats/bench-hotlist-form-dialog";
 import { BenchHotlistRecordDrawer } from "@/components/ats/bench-hotlist-record-drawer";
+import { EmailTemplatesManager } from "@/components/admin/email-templates-manager";
 import { FormBuilder } from "@/components/admin/form-builder";
 import { MasterDataManager } from "@/components/admin/master-data-manager";
 import { RoleAccessManager } from "@/components/admin/role-access-manager";
@@ -179,7 +180,7 @@ export default function AtsWorkspace({
   }
 
   function navigate(section: SectionId) {
-    if (["H1B", "Admin", "Form Builder", "Roles & Users"].includes(section) && user.role !== "admin") return;
+    if (["H1B", "Admin", "Form Builder", "Roles & Users", "Email Templates"].includes(section) && user.role !== "admin") return;
     if (workspaceUser.permissions && section !== "Dashboard" && section !== "My Work" && section !== "Reports") {
       const actions = workspaceUser.permissions[section] ?? [];
       if (!actions.includes("view") && !actions.includes("manage")) return;
@@ -187,7 +188,7 @@ export default function AtsWorkspace({
     setActiveSection(section);
     setIsMobileNavOpen(false);
     setSearch("");
-    if (section === "Dashboard" || section === "Reports" || section === "Admin" || section === "Form Builder" || section === "Roles & Users") {
+    if (section === "Dashboard" || section === "Reports" || section === "Admin" || section === "Form Builder" || section === "Roles & Users" || section === "Email Templates") {
       recordRequestId.current++;
       setIsLoadingRecords(false);
     } else {
@@ -684,9 +685,11 @@ export default function AtsWorkspace({
               ? <section className="master-data-page"><div className="module-heading"><div><div className="breadcrumb">Operations <span>›</span> Form Builder</div><h1>Form Builder</h1><p>Add, edit, reorder, hide, or remove fields across every ATS module. Changes save directly to the database.</p></div></div><FormBuilder onConfigSaved={() => reloadFormConfigs()} /></section>
             : activeSection === "Roles & Users" && user.role === "admin"
               ? <section className="master-data-page"><div className="module-heading"><div><div className="breadcrumb">Operations <span>›</span> Roles &amp; Users</div><h1>Roles &amp; Users</h1><p>Create accounts, define custom role profiles, and control per-module permissions.</p></div></div><RoleAccessManager /></section>
+            : activeSection === "Email Templates" && user.role === "admin"
+              ? <section className="master-data-page"><div className="module-heading"><div><div className="breadcrumb">Operations <span>›</span> Email Templates</div><h1>Email Templates</h1><p>Design reusable email templates for every module with automatic record merge tags.</p></div></div><EmailTemplatesManager /></section>
             : activeSection === "Admin" && user.role === "admin"
             ? <MasterDataManager branding={branding} onBrandingChange={updateBranding} />
-            : <ModulePage key={activeSection} section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} onClearSearch={() => setSearch("")} />}
+            : <ModulePage key={activeSection} section={activeConfig} rows={records[activeSection] ?? []} search={search} onCreate={startCreate} onOpen={openRecord} isLoading={isLoadingRecords} error={recordsError} onClearSearch={() => setSearch("")} onNotify={showToast} />}
         <footer className="app-footer"><span>{demoMode ? "Development demo · Changes are temporary" : "StaffFlow ATS · Powered by AWS Amplify Gen 3 & PostgreSQL 17"}</span><span>Recruiting workspace</span></footer>
       </div>
     </main>

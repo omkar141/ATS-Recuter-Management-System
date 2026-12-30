@@ -52,7 +52,7 @@ export function WorkspaceSidebar({
         <div className="workspace-switch"><span className="workspace-avatar"><Building2 size={16} /></span><span><strong>{branding.companyName}</strong><small>{branding.companyTagline}</small></span></div>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {sidebarGroups.map((group) => <div className="nav-group" key={group}><span className="nav-group-label">{group}</span>
-            {sections.filter((section) => section.group === group && (!["H1B", "Admin", "Form Builder", "Roles & Users"].includes(section.id) || user.role === "admin") && canView(user, section.id)).map((section) => {
+            {sections.filter((section) => section.group === group && (!["H1B", "Admin", "Form Builder", "Roles & Users", "Email Templates"].includes(section.id) || user.role === "admin") && canView(user, section.id)).map((section) => {
               const Icon = section.icon;
               return <button key={section.id} className={`nav-item ${activeSection === section.id ? "nav-active" : ""}`} style={activeSection === section.id ? { background: "var(--indigo)" } : undefined} onClick={() => onNavigate(section.id)} aria-current={activeSection === section.id ? "page" : undefined}>
                 <Icon size={17} strokeWidth={activeSection === section.id ? 2.2 : 1.8} /><span>{section.id === "Admin" ? "Settings" : section.id}</span>
