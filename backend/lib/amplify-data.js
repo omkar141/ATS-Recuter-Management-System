@@ -17,3 +17,4 @@ export function getAmplifyServiceClient() {
   }
   return globalForAmplifyData.__staffflowAmplifyServiceClient;
 }
+
