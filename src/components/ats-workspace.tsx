@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  CheckCircle2,
   ChevronRight,
+  X,
 } from "lucide-react";
 import { CreateDialog } from "@/components/ats/create-dialog";
 import { CompanyFormDialog } from "@/components/ats/company-form-dialog";
@@ -72,6 +74,14 @@ export default function AtsWorkspace({
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
   const [recordsError, setRecordsError] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
+  const toastTimer = useRef<number | null>(null);
+
+  function showToast(message: string, type: "success" | "error" = "success") {
+    setToast({ message, type });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3500);
+  }
   const [isLoadingAnalytics, setIsLoadingAnalytics] = useState(!demoMode);
   const [analyticsError, setAnalyticsError] = useState("");
   const [formConfigs, setFormConfigs] = useState<Record<string, FormConfig>>({});
@@ -557,6 +567,7 @@ export default function AtsWorkspace({
         }],
       }));
       setIsCreateOpen(false);
+      showToast(`${activeSection} record created successfully.`);
       return;
     }
 
@@ -570,6 +581,7 @@ export default function AtsWorkspace({
       });
       setRecords((current) => ({ ...current, [targetSection]: [nextRow, ...(current[targetSection] ?? [])] }));
       setIsCreateOpen(false);
+      showToast(`${activeSection} record created successfully.`);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : "Could not save this record.");
     }
@@ -617,7 +629,8 @@ export default function AtsWorkspace({
       ...current,
       [activeSection]: (current[activeSection] ?? []).map((record) => record.id === row.id ? updatedRow : record),
     }));
-    setSelectedRecord(updatedRow);
+    setSelectedRecord(null);
+    showToast(`${activeSection} record updated successfully.`);
     return updatedRow;
   }
 
@@ -631,17 +644,8 @@ export default function AtsWorkspace({
   async function deleteWorkspaceRecord(id: string, moduleName: SectionId) {
     await deleteRecordRequest(id);
     setRecords((current) => ({ ...current, [moduleName]: (current[moduleName] ?? []).filter((row) => row.id !== id) }));
-    setSelectedRecord(null);
-    setSelectedCompany(null);
-    setSelectedCandidate(null);
-    setSelectedRequirement(null);
-    setSelectedSubmission(null);
-    setSelectedH1B(null);
-    setSelectedInterview(null);
-    setSelectedOffer(null);
-    setSelectedPlacement(null);
-    setSelectedBench(null);
-    setSelectedHotlist(null);
+    clearSelections();
+    showToast(`${moduleName} record deleted successfully.`);
   }
 
   return <div className={`workspace ${darkMode ? "theme-dark" : ""}`}>
@@ -694,7 +698,7 @@ export default function AtsWorkspace({
       formConfig={formConfigs["Clients & Vendors"]}
       onCancel={() => setIsCompanyFormOpen(false)}
       onSave={(input) => saveCompany(input, selectedCompany ?? undefined)}
-      onSaved={(record) => { setIsCompanyFormOpen(false); setSelectedCompany(record); }}
+      onSaved={() => { const isEdit = Boolean(selectedCompany); setIsCompanyFormOpen(false); setSelectedCompany(null); showToast(isEdit ? "Client/Vendor updated successfully." : "Client/Vendor created successfully."); }}
     />}
     {isCandidateFormOpen && !demoMode && <CandidateFormDialog
       initialRecord={selectedCandidate ?? undefined}
@@ -703,7 +707,7 @@ export default function AtsWorkspace({
       formConfig={formConfigs["Candidates"]}
       onCancel={() => setIsCandidateFormOpen(false)}
       onSave={(input) => saveCandidate(input, selectedCandidate ?? undefined)}
-      onSaved={(record) => { setIsCandidateFormOpen(false); setSelectedCandidate(record); }}
+      onSaved={() => { const isEdit = Boolean(selectedCandidate); setIsCandidateFormOpen(false); setSelectedCandidate(null); showToast(isEdit ? "Candidate updated successfully." : "Candidate created successfully."); }}
     />}
     {isRequirementFormOpen && !demoMode && <RequirementFormDialog
       initialRecord={selectedRequirement ?? undefined}
@@ -711,7 +715,7 @@ export default function AtsWorkspace({
       formConfig={formConfigs["Requirements"]}
       onCancel={() => setIsRequirementFormOpen(false)}
       onSave={(input) => saveRequirement(input, selectedRequirement ?? undefined)}
-      onSaved={(record) => { setIsRequirementFormOpen(false); setSelectedRequirement(record); }}
+      onSaved={() => { const isEdit = Boolean(selectedRequirement); setIsRequirementFormOpen(false); setSelectedRequirement(null); showToast(isEdit ? "Requirement updated successfully." : "Requirement created successfully."); }}
     />}
     {isSubmissionFormOpen && !demoMode && <SubmissionFormDialog
       initialRecord={selectedSubmission ?? undefined}
@@ -719,7 +723,7 @@ export default function AtsWorkspace({
       formConfig={formConfigs["Submissions"]}
       onCancel={() => setIsSubmissionFormOpen(false)}
       onSave={(input) => saveSubmission(input, selectedSubmission ?? undefined)}
-      onSaved={(record) => { setIsSubmissionFormOpen(false); setSelectedSubmission(record); }}
+      onSaved={() => { const isEdit = Boolean(selectedSubmission); setIsSubmissionFormOpen(false); setSelectedSubmission(null); showToast(isEdit ? "Submission updated successfully." : "Submission created successfully."); }}
     />}
     {isH1BFormOpen && !demoMode && user.role === "admin" && <H1BFormDialog
       initialRecord={selectedH1B ?? undefined}
@@ -727,7 +731,7 @@ export default function AtsWorkspace({
       formConfig={formConfigs["H1B"]}
       onCancel={() => setIsH1BFormOpen(false)}
       onSave={(input) => saveH1B(input, selectedH1B ?? undefined)}
-      onSaved={(record) => { setIsH1BFormOpen(false); setSelectedH1B(record); }}
+      onSaved={() => { const isEdit = Boolean(selectedH1B); setIsH1BFormOpen(false); setSelectedH1B(null); showToast(isEdit ? "H1B case updated successfully." : "H1B case created successfully."); }}
     />}
     {isWorkflowFormOpen && !demoMode && <InterviewOfferFormDialog
       initialInterview={selectedInterview ?? undefined}
@@ -738,8 +742,8 @@ export default function AtsWorkspace({
       onCancel={() => setIsWorkflowFormOpen(false)}
       onSaveInterview={(input) => saveInterview(input, selectedInterview ?? undefined)}
       onSaveOffer={(input) => saveOffer(input, selectedOffer ?? undefined)}
-      onSavedInterview={(record) => { setIsWorkflowFormOpen(false); setSelectedOffer(null); setSelectedInterview(record); }}
-      onSavedOffer={(record) => { setIsWorkflowFormOpen(false); setSelectedInterview(null); setSelectedOffer(record); }}
+      onSavedInterview={() => { const isEdit = Boolean(selectedInterview); setIsWorkflowFormOpen(false); setSelectedOffer(null); setSelectedInterview(null); showToast(isEdit ? "Interview updated successfully." : "Interview created successfully."); }}
+      onSavedOffer={() => { const isEdit = Boolean(selectedOffer); setIsWorkflowFormOpen(false); setSelectedInterview(null); setSelectedOffer(null); showToast(isEdit ? "Offer updated successfully." : "Offer created successfully."); }}
     />}
     {isBenchHotlistFormOpen && !demoMode && <BenchHotlistFormDialog
       initialBench={selectedBench ?? undefined}
@@ -751,8 +755,8 @@ export default function AtsWorkspace({
       onCancel={() => setIsBenchHotlistFormOpen(false)}
       onSaveBench={(input) => saveBench(input, selectedBench ?? undefined)}
       onSaveHotlist={(input) => saveHotlist(input, selectedHotlist ?? undefined)}
-      onSavedBench={(record) => { setIsBenchHotlistFormOpen(false); setSelectedHotlist(null); setSelectedBench(record); }}
-      onSavedHotlist={(record) => { setIsBenchHotlistFormOpen(false); setSelectedBench(null); setSelectedHotlist(record); }}
+      onSavedBench={() => { const isEdit = Boolean(selectedBench); setIsBenchHotlistFormOpen(false); setSelectedHotlist(null); setSelectedBench(null); showToast(isEdit ? "Bench profile updated successfully." : "Bench profile created successfully."); }}
+      onSavedHotlist={() => { const isEdit = Boolean(selectedHotlist); setIsBenchHotlistFormOpen(false); setSelectedBench(null); setSelectedHotlist(null); showToast(isEdit ? "Hotlist updated successfully." : "Hotlist created successfully."); }}
     />}
     {selectedCompany && !isCompanyFormOpen && <CompanyRecordDrawer
       record={selectedCompany}
@@ -815,7 +819,12 @@ export default function AtsWorkspace({
     {selectedPlacement && <PlacementRecordDrawer
       record={selectedPlacement}
       onClose={() => setSelectedPlacement(null)}
-      onSave={savePlacement}
+      onSave={async (status, version) => {
+        const saved = await savePlacement(status, version);
+        setSelectedPlacement(null);
+        showToast("Placement updated successfully.");
+        return saved;
+      }}
       onDelete={canDeleteModule("Placements") ? () => deleteWorkspaceRecord(selectedPlacement.id, "Placements") : undefined}
     />}
     {selectedBench && !isBenchHotlistFormOpen && <BenchHotlistRecordDrawer
@@ -844,5 +853,39 @@ export default function AtsWorkspace({
       onDelete={canDeleteModule(activeSection) ? () => deleteWorkspaceRecord(selectedRecord.id, activeSection) : undefined}
       onClose={() => setSelectedRecord(null)}
     />}
+    {toast && (
+      <div
+        role="status"
+        aria-live="polite"
+        style={{
+          position: "fixed",
+          top: 20,
+          right: 20,
+          zIndex: 9999,
+          display: "flex",
+          alignItems: "center",
+          gap: 10,
+          padding: "12px 16px",
+          borderRadius: 10,
+          background: toast.type === "error" ? "#991b1b" : "#065f46",
+          color: "#ffffff",
+          fontSize: 13.5,
+          fontWeight: 550,
+          boxShadow: "0 12px 30px rgba(0, 0, 0, 0.22)",
+          maxWidth: 420,
+        }}
+      >
+        <CheckCircle2 size={18} />
+        <span style={{ flex: 1 }}>{toast.message}</span>
+        <button
+          type="button"
+          aria-label="Dismiss notification"
+          onClick={() => setToast(null)}
+          style={{ border: 0, background: "transparent", color: "#fff", padding: 2, display: "grid", placeItems: "center", cursor: "pointer" }}
+        >
+          <X size={15} />
+        </button>
+      </div>
+    )}
   </div>;
 }
