@@ -1,4 +1,5 @@
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { connection } from "next/server";
 import { authConfigurationReady } from "@/lib/auth-config";
@@ -85,6 +86,7 @@ export async function POST(request: Request) {
   let subject = "";
   let text = "";
   let html = "";
+  let recordId = "";
   let existingUploadIds: string[] = [];
   const attachments: EmailAttachment[] = [];
   let totalBytes = 0;
@@ -96,6 +98,7 @@ export async function POST(request: Request) {
     subject = String(form.get("subject") ?? "").trim();
     text = String(form.get("text") ?? "").trim();
     html = String(form.get("html") ?? "").trim();
+    recordId = String(form.get("recordId") ?? "").trim();
 
     const idsRaw = String(form.get("existingUploadIds") ?? "[]");
     try {
@@ -191,6 +194,39 @@ export async function POST(request: Request) {
       html: html || undefined,
       attachments,
     });
+
+    // Best-effort audit log entry in the record's activity timeline.
+    if (recordId) {
+      const summary = `Email sent to ${recipients.join(", ")}${ccList.length ? ` (CC: ${ccList.join(", ")})` : ""}: "${subject}"${attachments.length ? ` [${attachments.length} attachment${attachments.length > 1 ? "s" : ""}]` : ""}`;
+      try {
+        if (isAmplifyDataApiEnabled()) {
+          const client = getAmplifyServiceClient();
+          await client.from("ats_record_activity").insert({
+            id: randomUUID(),
+            record_id: recordId,
+            actor_id: session.user.id,
+            actor_name: session.user.name || session.user.email || "User",
+            action: "email_sent",
+            details: { summary, to: recipients, cc: ccList, subject, attachmentsCount: attachments.length },
+          });
+        } else {
+          await db.execute(
+            "INSERT INTO ats_record_activity (id, record_id, actor_id, actor_name, action, details) VALUES (?, ?, ?, ?, ?, ?::jsonb)",
+            [
+              randomUUID(),
+              recordId,
+              session.user.id,
+              session.user.name || session.user.email || "User",
+              "email_sent",
+              JSON.stringify({ summary, to: recipients, cc: ccList, subject, attachmentsCount: attachments.length }),
+            ],
+          );
+        }
+      } catch {
+        // Do not fail the email send response if activity logging fails.
+      }
+    }
+
     return Response.json({ ok: true, recipients, attachmentsCount: attachments.length });
   } catch (error) {
     const msg = error instanceof Error ? error.message : "Could not send email.";

@@ -202,6 +202,7 @@ export function SendMailDialog({
       const formData = new FormData();
       formData.set("to", to);
       if (cc.trim()) formData.set("cc", cc.trim());
+      if (record?.id) formData.set("recordId", record.id);
       formData.set("subject", subject);
       formData.set("text", text || (isHtml ? htmlToPlainText(html) : ""));
       if (isHtml && html.trim()) formData.set("html", html);

@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:cr
 import nodemailer from "nodemailer";
 import { db } from "@/lib/database";
 import { isPgMissingTable } from "../../backend/db/pg-adapter.js";
+import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../../backend/lib/amplify-data.js";
 
 type Ciphertext = { version: 1; iv: string; tag: string; data: string };
 type SmtpRow = {
@@ -42,6 +43,19 @@ function decryptPassword(value: Ciphertext | string) {
 }
 
 async function storedRow(): Promise<SmtpRow | null> {
+  if (isAmplifyDataApiEnabled()) {
+    const client = getAmplifyServiceClient();
+    const { data, error } = await client
+      .from("ats_smtp_config")
+      .select("host, port, secure, username, password_encrypted, from_email")
+      .eq("config_id", CONFIG_ID)
+      .maybeSingle();
+    if (error) {
+      if (/42P01|does not exist|relation/i.test(error.message ?? "")) return null;
+      throw new Error(error.message || "Could not load SMTP settings.");
+    }
+    return (data as SmtpRow | null) ?? null;
+  }
   const [rows] = await db.execute(
     "SELECT host, port, secure, username, password_encrypted, from_email FROM ats_smtp_config WHERE config_id = ? LIMIT 1",
     [CONFIG_ID],
@@ -100,7 +114,28 @@ export async function saveSmtpSettings(input: SmtpSettingsInput, actorId: string
   const previous = await storedRow();
   const password = input.password.trim() || (previous ? decryptPassword(previous.password_encrypted) : environmentSettings()?.password || "");
   if (!password) throw new Error("Enter the SMTP password or app password.");
-  const encrypted = JSON.stringify(encryptPassword(password));
+  const encryptedObj = encryptPassword(password);
+  if (isAmplifyDataApiEnabled()) {
+    const client = getAmplifyServiceClient();
+    const { error } = await client
+      .from("ats_smtp_config")
+      .upsert(
+        {
+          config_id: CONFIG_ID,
+          host,
+          port: input.port,
+          secure: input.secure,
+          username,
+          password_encrypted: encryptedObj,
+          from_email: fromEmail,
+          updated_by: actorId,
+        },
+        { onConflict: "config_id" },
+      );
+    if (error) throw new Error(error.message || "Could not save SMTP settings.");
+    return;
+  }
+  const encrypted = JSON.stringify(encryptedObj);
   await db.execute(
     `INSERT INTO ats_smtp_config (config_id, host, port, secure, username, password_encrypted, from_email, updated_by)
      VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?)

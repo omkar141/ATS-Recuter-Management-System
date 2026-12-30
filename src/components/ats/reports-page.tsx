@@ -6,12 +6,14 @@ import {
   ArrowRight,
   BriefcaseBusiness,
   ChartNoAxesCombined,
+  FileSpreadsheet,
   FilterX,
   Search,
   Send,
   UserRoundCheck,
   UsersRound,
 } from "lucide-react";
+import { exportRecordsToExcel } from "@/lib/excel-export";
 import {
   ANALYTICS_MODULES,
   flattenAnalyticsRecords,
@@ -27,7 +29,7 @@ import {
 } from "@/lib/ats-analytics";
 import type { RecordRow, SectionId } from "@/lib/ats-data";
 
-const pageSize = 15;
+const PAGE_SIZE_OPTIONS = [10, 50, 100, 500, 1000] as const;
 
 function downloadCsv(rows: ReturnType<typeof flattenAnalyticsRecords>) {
   const fields = ["Module", "Record", "Details", "Status", "Owner", "Last updated"];
@@ -61,6 +63,7 @@ export function ReportsPage({
   const [ownerFilter, setOwnerFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(10);
 
   const periodRows = useMemo(
     () => flattenAnalyticsRecords(data).filter((record) => isWithinReportPeriod(record.updated, period)),
@@ -141,6 +144,13 @@ export function ReportsPage({
               {REPORT_PERIODS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
+          <button
+            className="secondary-button"
+            disabled={isLoading || filteredRows.length === 0}
+            onClick={() => void exportRecordsToExcel("Reports", ["Module / Record", "Details", "Status", "Owner"], filteredRows)}
+          >
+            <FileSpreadsheet size={16} /> Export Excel
+          </button>
           <button className="primary-button" disabled={isLoading || filteredRows.length === 0} onClick={() => downloadCsv(filteredRows)}>
             <ArrowDownToLine size={16} /> Export CSV
           </button>
@@ -219,7 +229,19 @@ export function ReportsPage({
         ) : <div className="analytics-empty"><Search size={20} /><strong>No matching records</strong><span>Change your filters or choose a wider reporting period.</span></div>}
 
         <div className="report-grid-footer">
-          <span>Showing <strong>{visibleRows.length ? page * pageSize + 1 : 0}–{Math.min((page + 1) * pageSize, filteredRows.length)}</strong> of <strong>{filteredRows.length}</strong></span>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <span>Showing <strong>{visibleRows.length ? page * pageSize + 1 : 0}–{Math.min((page + 1) * pageSize, filteredRows.length)}</strong> of <strong>{filteredRows.length}</strong></span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+              <span>Rows per page</span>
+              <select
+                aria-label="Rows per page"
+                value={pageSize}
+                onChange={(event) => { setPageSize(Number(event.target.value)); setPage(0); }}
+              >
+                {PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+          </div>
           <div><button className="pager-button" disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</button><span>{pageCount ? `Page ${page + 1} of ${pageCount}` : "No pages"}</span><button className="pager-button" disabled={page + 1 >= pageCount} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</button></div>
         </div>
       </section>
