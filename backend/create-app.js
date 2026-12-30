@@ -76,8 +76,10 @@ export function createAtsApp({ pool, auth, uploadDirectory }) {
     );
     const safeCode = typeof error?.code === "string" && /^[A-Z0-9_]{2,40}$/.test(error.code) ? error.code : undefined;
     const safeName = error instanceof Error && /^[A-Za-z0-9_]{2,40}$/.test(error.name) ? error.name : undefined;
+    const rawMsg = error instanceof Error ? error.message : "";
+    const isSafeDbMsg = rawMsg && !/postgres(ql)?:\/\/|mysql:\/\/|password|secret|token|apikey/i.test(rawMsg);
     return res.status(500).json({
-      message: "The request could not be completed.",
+      message: isSafeDbMsg ? `Could not save/load record: ${rawMsg.slice(0, 180)}` : "The request could not be completed.",
       ...(safeCode ? { code: safeCode } : {}),
       ...(safeName ? { errorType: safeName } : {}),
     });

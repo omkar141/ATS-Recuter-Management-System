@@ -7,7 +7,7 @@ import { getAmplifyServiceClient, isAmplifyDataApiEnabled } from "../lib/amplify
 import { fetchParentRecordAmplify, loadFormConfigAny, logActivityAmplify, readChildRowsAmplify, replaceChildRowsAmplify, throwIfDataError } from "../lib/amplify-crud.js";
 
 function sanitizeCandidateField(key, value) {
-  if (dateFields.has(key) && value === "") return null;
+  if (value === "" && !["first_name", "last_name", "country"].includes(key)) return null;
   if (value === undefined) return undefined;
   return value;
 }

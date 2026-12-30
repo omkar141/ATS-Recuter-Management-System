@@ -382,7 +382,7 @@ export function createRequirementsRouter(pool, requireSession) {
         if (jsonFields?.has?.(k) && typeof v === "string") {
           try { reqRow[k] = JSON.parse(v); } catch { reqRow[k] = v; }
         } else {
-          reqRow[k] = v;
+          reqRow[k] = v === "" ? null : v;
         }
       }
       const { error: qErr } = await client.from("ats_requirements").insert(reqRow);
@@ -451,7 +451,7 @@ export function createRequirementsRouter(pool, requireSession) {
         if (jsonFields?.has?.(k) && typeof v === "string") {
           try { patch[k] = JSON.parse(v); } catch { patch[k] = v; }
         } else {
-          patch[k] = v;
+          patch[k] = v === "" ? null : v;
         }
       }
       const { error: uErr } = await client.from("ats_requirements").update(patch).eq("record_id", req.params.id);
