@@ -10,6 +10,7 @@
     "start:backend": "node backend/app.js",
     "lint": "eslint",
     "test": "node --test",
+    "test:e2e": "playwright test",
     "db:migrate": "node backend/scripts/migrate.js",
     "auth:migrate": "npx auth@latest migrate",
     "auth:create-admin": "npx auth@latest create-admin"
@@ -37,6 +38,7 @@
     "write-excel-file": "^4.1.24"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/nodemailer": "^8.0.2",
